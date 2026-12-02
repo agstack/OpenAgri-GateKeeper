@@ -51,6 +51,11 @@ JWT_ROTATE_REFRESH_TOKENS = _env_flag("JWT_ROTATE_REFRESH_TOKENS")
 # Larger uploads get a JSON 413 answer. The User Dashboard checks the same limit (MAX_UPLOAD_MB).
 GATEKEEPER_MAX_UPLOAD_MB = float(os.getenv("GATEKEEPER_MAX_UPLOAD_MB", "10"))
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(GATEKEEPER_MAX_UPLOAD_MB * 1024 * 1024)
+# How long the proxy waits for a service, in seconds: to connect, and between two pieces of its
+# answer (not for the whole answer, so long downloads still finish). The services run next to
+# GateKeeper, so one that can't accept a connection within a few seconds is down.
+GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT", "5")))
+GATEKEEPER_UPSTREAM_READ_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_READ_TIMEOUT", "120")))
 # Registered service name (as in /api/proxy/<name>/...) -> service code in the entitlement
 # table (ServiceMaster). The proxy checks each request's action (view/add/edit/delete) against
 # the user's entitlement for that code. Services not listed here, or whose code is not in the

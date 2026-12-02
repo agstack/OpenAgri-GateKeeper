@@ -125,6 +125,24 @@ _SECRET_FIELD_RE = re.compile(
 )
 
 
+class _UpstreamBody:
+    """
+    A service's answer, passed on to the browser piece by piece. When the answer is closed (once it
+    is sent, or when the browser goes away) the connection to the service is closed too, so nothing
+    keeps waiting on it. Django calls close() even if sending never started.
+    """
+
+    def __init__(self, resp, chunk_size=64 * 1024):
+        self._resp = resp
+        self._chunks = resp.iter_content(chunk_size=chunk_size)
+
+    def __iter__(self):
+        return iter(self._chunks)
+
+    def close(self):
+        self._resp.close()
+
+
 def _redact_preview(text: str) -> str:
     """Masks password- and token-like JSON fields in log previews."""
     return _SECRET_FIELD_RE.sub(r'\1"***"', text)
@@ -1053,7 +1071,7 @@ class NewReverseProxyAPIView(APIView):
                 "headers": forward_headers,
                 "params": request.GET,  # keep query string
                 "stream": True,  # stream response back
-                "timeout": (10, 300),  # (connect, read)
+                "timeout": (settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT),
             }
 
             # POST/PUT/PATCH/DELETE may carry bodies; GET usually shouldn't
@@ -1253,8 +1271,7 @@ class NewReverseProxyAPIView(APIView):
                 return JsonResponse({"detail": message, "error": message}, status=resp.status_code)
 
             excluded_resp = {"content-encoding", "transfer-encoding", "connection"}
-            django_resp = StreamingHttpResponse(resp.iter_content(chunk_size=64 * 1024),
-                                                status=resp.status_code)
+            django_resp = StreamingHttpResponse(_UpstreamBody(resp), status=resp.status_code)
 
             for k, v in resp.headers.items():
                 if k.lower() not in excluded_resp:
@@ -1273,6 +1290,17 @@ class NewReverseProxyAPIView(APIView):
             )
 
             return django_resp
+
+        except requests.Timeout:
+            # No answer within GATEKEEPER_UPSTREAM_*_TIMEOUT: say so instead of a generic error.
+            message = "The service took too long to answer. Please try again."
+            LOG.warning("GK PROXY TIMEOUT path=%s corr=%s", path, corr_id if 'corr_id' in locals() else "-")
+            return JsonResponse({"detail": message, "error": message}, status=status.HTTP_504_GATEWAY_TIMEOUT)
+
+        except requests.ConnectionError:
+            message = "The service could not be reached. Please try again later."
+            LOG.warning("GK PROXY UNREACHABLE path=%s corr=%s", path, corr_id if 'corr_id' in locals() else "-")
+            return JsonResponse({"detail": message, "error": message}, status=status.HTTP_502_BAD_GATEWAY)
 
         except Exception as e:
             LOG.error("GK FATAL corr=%s error=%s", corr_id if 'corr_id' in locals() else "-", str(e), exc_info=True)

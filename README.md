@@ -148,6 +148,10 @@ Lockout counts are kept in the `security` cache, a database table (`gatekeeper_s
 Requests and registration:
 
 - `GATEKEEPER_MAX_UPLOAD_MB` — largest request body GK accepts and forwards (default 10). Larger requests get a JSON `413`. The User Dashboard checks the same limit before uploading (`MAX_UPLOAD_MB` in its `src/utils/formValidation.ts`); keep the two equal.
+- `GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT` / `GATEKEEPER_UPSTREAM_READ_TIMEOUT` — how long the proxy waits for a service, in seconds: to connect (default 5), and between two pieces of its answer (default 120; not for the whole answer, so long downloads still finish). A service that takes longer gets the browser a `504`. Raise the read timeout if a service legitimately stays silent longer, e.g. while generating a large report.
+- `GATEKEEPER_SERVER_THREADS` — requests GK handles at the same time (default 16; waitress's own default is 4). GK mostly waits on the services it forwards to, so a handful of slow requests must not occupy every thread. Each thread may hold one database connection.
+- `GATEKEEPER_CHANNEL_TIMEOUT_SECONDS` — a connection that sends or receives nothing for this long is closed (default 60).
+- `GATEKEEPER_OUTPUT_BUFFER_MB` — how much of an answer may wait for a slow browser before the thread pauses for it (default 64). Above 1 MB waitress keeps it in a temporary file, not in memory, so large lists no longer tie up a thread while a phone downloads them.
 - `GATEKEEPER_REGISTRATION_RATE` — new accounts per client address through `/api/register/` (default `10/hour`)
 - `GATEKEEPER_SERVICE_CODE_MAP` — JSON object mapping registered service names to entitlement service codes, used by the proxy's per-service action check (default `{"weather_data": "WD", "irrigation": "IRM", "pdm": "PDM", "reporting": "RP"}`)
 - `GATEKEEPER_CORS_ALLOW_CREDENTIALS` — credentialed CORS (default `true`). The User Dashboard uses bearer tokens and does not need it.

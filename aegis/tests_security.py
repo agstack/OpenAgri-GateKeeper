@@ -1,8 +1,11 @@
 """
 Security hardening tests: sign-in lockout, client address behind proxies, refresh-token
-rotation, upload size, proxied error bodies and per-service action checks.
+rotation, upload size, proxied error bodies, per-service action checks, time limits on calls to the
+services and the server limits that keep slow requests from blocking GateKeeper.
 """
 from unittest.mock import Mock, patch
+
+import requests
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -14,6 +17,7 @@ from rest_framework.test import APIClient
 from aegis.models import PermissionMaster, RegisteredService, ServiceMaster, Tenant
 from aegis.throttles import get_client_ip
 from aegis.views.api.service_registry_views import _redact_preview
+from gatekeeper.server_options import waitress_options
 
 
 @override_settings(LOGIN_THROTTLE_ATTEMPTS=5, LOGIN_THROTTLE_WINDOW_SECONDS=600)
@@ -184,11 +188,12 @@ class ProxyHardeningTests(TestCase):
         )
         self.client = APIClient()
 
-    def _call(self, user, method, path, upstream=None, **extra):
+    def _call(self, user, method, path, upstream=None, fails_with=None, **extra):
         self.client.force_authenticate(user)
         with patch(
             "aegis.views.api.service_registry_views.requests.request",
             return_value=upstream or _upstream(),
+            side_effect=fails_with,
         ) as request_mock:
             response = getattr(self.client, method)(
                 reverse("new_reverse_proxy", kwargs={"path": path}), **extra
@@ -235,6 +240,38 @@ class ProxyHardeningTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn(b"name: required", b"".join(response.streaming_content))
 
+    @override_settings(GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT=5.0, GATEKEEPER_UPSTREAM_READ_TIMEOUT=120.0)
+    def test_calls_to_a_service_have_connect_and_read_time_limits(self):
+        _, upstream = self._call(self.member, "get", "pdm/api/v1/thing/")
+        self.assertEqual(upstream.call_args.kwargs["timeout"], (5.0, 120.0))
+
+    def test_default_time_limits(self):
+        self.assertEqual(settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, 5.0)
+        self.assertEqual(settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT, 120.0)
+
+    def test_closing_the_answer_closes_the_connection_to_the_service(self):
+        answer = _upstream(200, "application/json", b'{"ok": true}')
+        response, _ = self._call(self.member, "get", "pdm/api/v1/thing/", upstream=answer)
+        # Closed before anything was sent, e.g. the browser went away straight away.
+        response.close()
+        answer.close.assert_called()
+
+    def test_the_answer_still_reaches_the_browser_whole(self):
+        answer = _upstream(200, "application/json", b'{"ok": true}')
+        answer.iter_content.return_value = iter([b'{"ok"', b': true}'])
+        response, _ = self._call(self.member, "get", "pdm/api/v1/thing/", upstream=answer)
+        self.assertEqual(b"".join(response.streaming_content), b'{"ok": true}')
+
+    def test_a_service_that_takes_too_long_gives_a_504(self):
+        response, _ = self._call(self.member, "get", "pdm/api/v1/thing/", fails_with=requests.ReadTimeout())
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("too long", response.json()["detail"])
+
+    def test_a_service_that_cannot_be_reached_gives_a_502(self):
+        response, _ = self._call(self.member, "get", "pdm/api/v1/thing/", fails_with=requests.ConnectionError())
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("could not be reached", response.json()["detail"])
+
     def test_default_upload_limit_is_10_mb(self):
         self.assertEqual(settings.GATEKEEPER_MAX_UPLOAD_MB, 10)
         self.assertEqual(settings.DATA_UPLOAD_MAX_MEMORY_SIZE, 10 * 1024 * 1024)
@@ -257,3 +294,24 @@ class LogRedactionTests(SimpleTestCase):
         self.assertIn('"username": "anna"', redacted)
         for secret in ("hunter2", "abc.def", '"x"'):
             self.assertNotIn(secret, redacted)
+
+
+class ServerOptionsTests(SimpleTestCase):
+    def test_defaults(self):
+        self.assertEqual(
+            waitress_options({}),
+            {"threads": 16, "channel_timeout": 60, "outbuf_high_watermark": 64 * 1024 * 1024},
+        )
+
+    def test_values_from_the_environment(self):
+        options = waitress_options({
+            "GATEKEEPER_SERVER_THREADS": "24",
+            "GATEKEEPER_CHANNEL_TIMEOUT_SECONDS": "90",
+            "GATEKEEPER_OUTPUT_BUFFER_MB": "32",
+        })
+        self.assertEqual(options, {"threads": 24, "channel_timeout": 90, "outbuf_high_watermark": 32 * 1024 * 1024})
+
+    def test_unusable_values_fall_back_or_stay_positive(self):
+        options = waitress_options({"GATEKEEPER_SERVER_THREADS": "lots", "GATEKEEPER_CHANNEL_TIMEOUT_SECONDS": "0"})
+        self.assertEqual(options["threads"], 16)
+        self.assertEqual(options["channel_timeout"], 1)
