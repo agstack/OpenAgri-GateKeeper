@@ -133,6 +133,24 @@ JWT:
 - `JWT_ALG`
 - `JWT_ACCESS_TOKEN_MINUTES`
 - `JWT_REFRESH_TOKEN_DAYS`
+- `JWT_ROTATE_REFRESH_TOKENS` — `true` makes every refresh return a new refresh token and blacklist the old one (default `false`). Turn it on only where the User Dashboard version that keeps rotated refresh tokens is deployed; older dashboards ignore the new token and sign people out after their first refresh.
+
+Sign-in lockout and client address:
+
+- `LOGIN_THROTTLE_ATTEMPTS` — failed sign-ins allowed per username *and* client address before a lockout (default 5)
+- `LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS` — per username from any address (default 20), so one person cannot easily lock out another
+- `LOGIN_THROTTLE_IP_ATTEMPTS` — per client address over all usernames (default 50), against trying one password on many accounts
+- `LOGIN_THROTTLE_WINDOW_SECONDS` — counting window and lockout length (default 600)
+- `GATEKEEPER_TRUSTED_PROXY_COUNT` — reverse proxies in front of GK that append to `X-Forwarded-For` (default 1, e.g. Traefik alone; use 2 for Traefik plus nginx, 0 when GK is reached directly). The client address is read that many entries from the right; anything further left is written by the client and is not trusted. Also used by the request throttles.
+
+Lockout counts are kept in the `security` cache, a database table (`gatekeeper_security_cache`) created by `initial_setup` via `createcachetable`, so they are shared by all GK processes and survive restarts.
+
+Requests and registration:
+
+- `GATEKEEPER_MAX_UPLOAD_MB` — largest request body GK accepts and forwards (default 10). Larger requests get a JSON `413`. The User Dashboard checks the same limit before uploading (`MAX_UPLOAD_MB` in its `src/utils/formValidation.ts`); keep the two equal.
+- `GATEKEEPER_REGISTRATION_RATE` — new accounts per client address through `/api/register/` (default `10/hour`)
+- `GATEKEEPER_SERVICE_CODE_MAP` — JSON object mapping registered service names to entitlement service codes, used by the proxy's per-service action check (default `{"weather_data": "WD", "irrigation": "IRM", "pdm": "PDM", "reporting": "RP"}`)
+- `GATEKEEPER_CORS_ALLOW_CREDENTIALS` — credentialed CORS (default `true`). The User Dashboard uses bearer tokens and does not need it.
 
 Proxy upstream policy:
 
@@ -195,6 +213,15 @@ Required deployment behavior:
 4. proxy traffic through Traefik or another reverse proxy
 
 If you use a persisted static volume, make sure stale collected assets do not prevent fresh `collectstatic` runs after image updates.
+
+### What the proxy enforces
+
+- Read-only accounts may only read (`GET`, `HEAD`, `OPTIONS`, plus the `POST` routes in `GK_READ_ONLY_POST_ALLOWLIST`).
+- FarmCalendar requests are checked against the user's farm and parcel scopes and actions.
+- Every other service in `GATEKEEPER_SERVICE_CODE_MAP` whose code exists in the entitlement table (ServiceMaster) is checked against the user's entitlement for that service, the same one `/api/me/` returns: `GET` needs `view`, `POST` `add` (or `view` for read-only `POST` routes), `PUT`/`PATCH` `edit`, `DELETE` `delete`. A service that is not in the map, or not in the entitlement table, is not checked this way.
+- Error responses from a service that are not JSON (e.g. an HTML error page) are replaced by `{"detail": "..."}` with the same status, so service debug pages never reach clients.
+
+A demo account shown to the public (e.g. on a sign-in page) must be marked read-only (`is_read_only`).
 
 ## Admin Behavior
 

@@ -9,7 +9,7 @@ import requests
 from typing import Optional, cast
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.db import IntegrityError, DatabaseError
 from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -18,7 +18,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from aegis.models import FarmCalendarResourceCache, RegisteredService
+from aegis.models import FarmCalendarResourceCache, RegisteredService, ServiceMaster
 from aegis.permissions import IsPlatformSuperuser
 from aegis.services.fc_catalog_sync import upsert_fc_cache_from_payload
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
@@ -50,6 +50,17 @@ def _is_fc_service_name(value: Optional[str]) -> bool:
     return normalized in FC_SERVICE_IDENTIFIERS or normalized == "farm calendar"
 
 
+def _is_read_only_post_route(service_entry) -> bool:
+    """POST routes that only read (e.g. a forecast or a report), listed in
+    GATEKEEPER_READ_ONLY_POST_ALLOWLIST."""
+    route = f"{service_entry.service_name}:{(service_entry.endpoint or '').strip('/')}"
+    allowed_routes = set()
+    for item in getattr(settings, "GATEKEEPER_READ_ONLY_POST_ALLOWLIST", ()):
+        service_name, _, endpoint = item.partition(":")
+        allowed_routes.add(f"{service_name.strip()}:{endpoint.strip().strip('/')}")
+    return route in allowed_routes
+
+
 def _read_only_request_allowed(method: str, service_entry) -> bool:
     """Read-only users may use safe methods, and POST only to the routes in
     GATEKEEPER_READ_ONLY_POST_ALLOWLIST."""
@@ -58,12 +69,65 @@ def _read_only_request_allowed(method: str, service_entry) -> bool:
         return True
     if method != "POST":
         return False
-    route = f"{service_entry.service_name}:{(service_entry.endpoint or '').strip('/')}"
-    allowed_routes = set()
-    for item in getattr(settings, "GATEKEEPER_READ_ONLY_POST_ALLOWLIST", ()):
-        service_name, _, endpoint = item.partition(":")
-        allowed_routes.add(f"{service_name.strip()}:{endpoint.strip().strip('/')}")
-    return route in allowed_routes
+    return _is_read_only_post_route(service_entry)
+
+
+def _service_code_for(service_name: Optional[str]) -> Optional[str]:
+    """Entitlement code of a registered (non-FarmCalendar) service, from GATEKEEPER_SERVICE_CODE_MAP."""
+    mapping = {
+        _normalize_service_key(name): code
+        for name, code in (getattr(settings, "GATEKEEPER_SERVICE_CODE_MAP", {}) or {}).items()
+    }
+    return mapping.get(_normalize_service_key(service_name))
+
+
+def _service_action_denial(user, service_entry, method: str) -> Optional[str]:
+    """
+    Why this request is not allowed by the user's entitlement for the service, or None.
+    Applies to services listed in GATEKEEPER_SERVICE_CODE_MAP whose code exists in the
+    entitlement table; others are left as before. FarmCalendar has its own scope-aware check.
+    """
+    if getattr(user, "is_superuser", False):
+        return None
+    code = _service_code_for(service_entry.service_name)
+    if not code or not ServiceMaster.objects.filter(service_code__iexact=code).exists():
+        return None
+    method = (method or "").upper()
+    # POST routes that only read count as viewing.
+    if method == "POST" and _is_read_only_post_route(service_entry):
+        required_action = "view"
+    else:
+        required_action = METHOD_ACTION_MAP.get(method, "view")
+    entitlement = next(
+        (
+            service for service in resolve_service_entitlements_for_user(user)
+            if _normalize_service_key(service.get("code")) == _normalize_service_key(code)
+        ),
+        None,
+    )
+    if entitlement is None:
+        return "You do not have access to this service."
+    if required_action not in set(entitlement.get("actions") or []):
+        return f"Action '{required_action}' is not allowed for this service."
+    return None
+
+
+def _upstream_error_detail(service_name: Optional[str], status_code: int) -> str:
+    """Plain message for an upstream error whose body is not JSON (e.g. an HTML error page)."""
+    if status_code >= 500:
+        return f"The {service_name or 'requested'} service ran into a problem (HTTP {status_code}). Please try again later."
+    return f"The {service_name or 'requested'} service could not handle this request (HTTP {status_code})."
+
+
+_SECRET_FIELD_RE = re.compile(
+    r'("(?:[^"]*(?:password|passwd|secret|token|refresh|access)[^"]*)"\s*:\s*)"[^"]*"',
+    re.IGNORECASE,
+)
+
+
+def _redact_preview(text: str) -> str:
+    """Masks password- and token-like JSON fields in log previews."""
+    return _SECRET_FIELD_RE.sub(r'\1"***"', text)
 
 
 def _is_json_media_type(content_type: Optional[str]) -> bool:
@@ -892,6 +956,21 @@ class NewReverseProxyAPIView(APIView):
                 )
                 return JsonResponse({"error": "This account is read-only."}, status=403)
 
+            # Every mapped service: the request's action must be in the user's entitlement
+            # (the same one /api/me/ returns), so hidden buttons are backed by a refusal here.
+            if request.method.upper() != "OPTIONS" and not _is_fc_service_name(service_entry.service_name):
+                denial = _service_action_denial(request.user, service_entry, request.method)
+                if denial:
+                    LOG.warning(
+                        "GK PROXY DENY method=%s svc=%s path=%s user=%s reason=service_action corr=%s",
+                        request.method,
+                        service_entry.service_name,
+                        path,
+                        getattr(request.user, "username", "-"),
+                        corr_id,
+                    )
+                    return JsonResponse({"error": denial, "detail": denial}, status=403)
+
             try:
                 upstream_base_url = validate_allowed_upstream(service_entry.base_url)
             except UpstreamPolicyError as exc:
@@ -947,7 +1026,13 @@ class NewReverseProxyAPIView(APIView):
                       req_ct, corr_id)
 
             # Read the exact bytes once
-            raw_body = request.body
+            try:
+                raw_body = request.body
+            except RequestDataTooBig:
+                limit_mb = getattr(settings, "GATEKEEPER_MAX_UPLOAD_MB", 2.5)
+                message = f"The upload is too large. The limit is {limit_mb:g} MB."
+                LOG.warning("GK BODY too large svc=%s corr=%s", service_entry.service_name, corr_id)
+                return JsonResponse({"error": message, "detail": message}, status=413)
             body_len = len(raw_body or b"")
             boundary = None
             m = re.search(r'boundary=([^;]+)', req_ct or "")
@@ -956,7 +1041,7 @@ class NewReverseProxyAPIView(APIView):
 
             # For JSON/text, preview first 300 chars; for others, just size/boundary
             if req_ct.startswith("application/json"):
-                preview = raw_body.decode(errors="ignore")[:300]
+                preview = _redact_preview(raw_body.decode(errors="ignore")[:300])
                 LOG.debug("GK BODY (json) len=%s preview=%r corr=%s", body_len, preview, corr_id)
             elif req_ct.startswith("multipart/form-data"):
                 LOG.debug("GK BODY (multipart) len=%s boundary=%s corr=%s", body_len, boundary, corr_id)
@@ -1150,6 +1235,22 @@ class NewReverseProxyAPIView(APIView):
                         status=status_code,
                         content_type=resp_ct,
                     )
+
+            if resp.status_code >= 400 and not _is_json_media_type(resp_ct):
+                # Never pass an upstream HTML or debug error page through to clients.
+                message = _upstream_error_detail(service_entry.service_name, resp.status_code)
+                resp.close()
+                LOG.info(
+                    "GK PROXY method=%s svc=%s path=%s upstream=%s status=%s user=%s non_json_error_replaced corr=%s",
+                    method,
+                    service_entry.service_name,
+                    path,
+                    upstream_url,
+                    resp.status_code,
+                    getattr(request.user, "username", "-"),
+                    corr_id,
+                )
+                return JsonResponse({"detail": message, "error": message}, status=resp.status_code)
 
             excluded_resp = {"content-encoding", "transfer-encoding", "connection"}
             django_resp = StreamingHttpResponse(resp.iter_content(chunk_size=64 * 1024),

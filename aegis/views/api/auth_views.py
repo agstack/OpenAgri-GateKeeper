@@ -6,11 +6,12 @@ from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 
-from rest_framework import status, permissions
+from rest_framework import exceptions as drf_exceptions, status, permissions
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
@@ -41,19 +42,21 @@ class LoginAPIView(TokenObtainPairView):
         identifier = (request.data.get("username") or "").strip()
         allowed, retry_after = check_login_allowed(request, identifier=identifier)
         if not allowed:
+            message = f"Too many login attempts. Try again in {retry_after} seconds."
             response = Response(
-                {
-                    "error": (
-                        "Too many login attempts. "
-                        f"Try again in {retry_after} seconds."
-                    )
-                },
+                {"detail": message, "error": message},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
             response["Retry-After"] = str(retry_after)
             return response
 
-        response = super().post(request, *args, **kwargs)
+        try:
+            response = super().post(request, *args, **kwargs)
+        except (drf_exceptions.AuthenticationFailed, drf_exceptions.ValidationError, InvalidToken):
+            # SimpleJWT raises (instead of returning a 401) for a wrong password, so the
+            # failure has to be counted here or the lockout would never trigger.
+            register_login_failure(request, identifier=identifier)
+            raise
         if response.status_code == status.HTTP_200_OK:
             clear_login_failures(request, identifier=identifier)
         elif response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED}:
@@ -65,6 +68,9 @@ class LoginAPIView(TokenObtainPairView):
 class RegisterAPIView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    # New accounts per client address (GATEKEEPER_REGISTRATION_RATE, default 10/hour).
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
         registration_data = request.data.copy()
