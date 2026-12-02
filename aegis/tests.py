@@ -1,3 +1,4 @@
+import math
 import re
 
 from unittest.mock import Mock, patch
@@ -182,6 +183,37 @@ class TemporaryFarmProfileTests(SimpleTestCase):
             self.assertLessEqual(float(profile["latitude"]), 90)
             self.assertGreaterEqual(float(profile["longitude"]), -180)
             self.assertLessEqual(float(profile["longitude"]), 180)
+
+    def test_sample_parcel_area_is_in_square_metres_and_matches_its_boundary(self):
+        # Farm Calendar's parcel area is in square metres; the profiles give hectares.
+        from aegis.services.farm_provisioning import build_temporary_farm_payloads
+
+        profile = {
+            **load_temporary_farm_profiles()[0],
+            "area_hectares": 10.75,
+            "latitude": 39.6,
+            "longitude": 22.41,
+        }
+        user = Mock(first_name="Event", last_name="Farmer", username="event-farmer")
+        user.tenant.code = "sip-temp-abc123"
+        user.get_full_name.return_value = "Event Farmer"
+
+        with patch(
+            "aegis.services.farm_provisioning.load_temporary_farm_profiles",
+            return_value=[profile],
+        ):
+            _, _, parcel = build_temporary_farm_payloads(user)
+
+        self.assertEqual(parcel["area"], "107500.00")
+        wkt = parcel["hasGeometry"]["asWKT"]
+        corners = [
+            tuple(float(number) for number in point.split())
+            for point in wkt.removeprefix("POLYGON ((").removesuffix("))").split(", ")
+        ]
+        (west, south), (east, _), (_, north) = corners[0], corners[1], corners[2]
+        width = (east - west) * 111_320 * math.cos(math.radians(39.6))
+        height = (north - south) * 111_320
+        self.assertAlmostEqual(width * height, 107_500, delta=1_075)
 
 
 @override_settings(
