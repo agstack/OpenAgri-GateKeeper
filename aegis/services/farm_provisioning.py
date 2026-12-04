@@ -92,10 +92,19 @@ def _iso_datetime(value):
     return value.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+# Farm Calendar stores a parcel's area in square metres (the Smart Data Models
+# AgriParcel definition it follows); the sample profiles give hectares.
+SQUARE_METRES_PER_HECTARE = 10_000
+
+
+def _square_metres(area_hectares):
+    return float(area_hectares) * SQUARE_METRES_PER_HECTARE
+
+
 def _rectangle_wkt(latitude, longitude, area_hectares):
     # Approximate an axis-aligned square whose surface matches the declared
     # parcel area. This is accurate enough for small demonstration parcels.
-    half_side_metres = math.sqrt(float(area_hectares) * 10_000) / 2
+    half_side_metres = math.sqrt(_square_metres(area_hectares)) / 2
     offset_lat = half_side_metres / 111_320
     offset_long = half_side_metres / (
         111_320 * math.cos(math.radians(latitude))
@@ -154,7 +163,7 @@ def build_temporary_farm_payloads(user):
         "description": profile["parcel_description"],
         "validFrom": _iso_datetime(now),
         "validTo": _iso_datetime(now + timedelta(days=365)),
-        "area": f"{float(profile['area_hectares']):.2f}",
+        "area": f"{_square_metres(profile['area_hectares']):.2f}",
         "hasIrrigationFlow": (
             f"{secrets.randbelow(9001) / 100 + 10:.2f}"
             if profile["is_irrigated"]
