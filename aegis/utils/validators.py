@@ -2,6 +2,7 @@
 
 import re
 
+from django.contrib.auth.password_validation import validate_password as django_validate_password
 from django.core.exceptions import ValidationError
 
 
@@ -19,7 +20,8 @@ def validate_username(username: str) -> str:
         raise ValidationError("Username must be at least 3 characters long")
     return username
 
-def validate_password(password: str) -> str:
-    if len(password) < 8:
-        raise ValidationError("Password must be at least 8 characters long")
+def validate_password(password: str, user=None) -> str:
+    """The checks in AUTH_PASSWORD_VALIDATORS (settings.py); pass the user so the password can be
+    compared with their username, name and email."""
+    django_validate_password(password, user=user)
     return password

@@ -28,6 +28,20 @@ logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
+NOT_A_JSON_OBJECT_MESSAGE = "The request body must be a JSON object."
+
+
+def _not_a_json_object(request):
+    """A 400 answer when the body is not an object (a JSON list, string, number or null), else None.
+    Form posts arrive as a QueryDict, which is a dict too."""
+    if isinstance(request.data, dict):
+        return None
+    return Response(
+        {"success": False, "detail": NOT_A_JSON_OBJECT_MESSAGE, "error": NOT_A_JSON_OBJECT_MESSAGE},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
 def _is_fc_service_payload(service_payload):
     code = (service_payload.get("code") or "").strip().lower()
     name = (service_payload.get("name") or "").strip().lower()
@@ -39,7 +53,12 @@ class LoginAPIView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
     def post(self, request, *args, **kwargs):
-        identifier = (request.data.get("username") or "").strip()
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
+        # A username that isn't text is refused by the serializer before any password check.
+        username = request.data.get("username")
+        identifier = username.strip() if isinstance(username, str) else ""
         allowed, retry_after = check_login_allowed(request, identifier=identifier)
         if not allowed:
             message = f"Too many login attempts. Try again in {retry_after} seconds."
@@ -73,6 +92,9 @@ class RegisterAPIView(APIView):
     throttle_scope = "register"
 
     def post(self, request):
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         registration_data = request.data.copy()
         field_aliases = {
             "first_name": "firstName",
@@ -140,6 +162,9 @@ class LogoutAPIView(APIView):
         else:
             logger.info("Logout: no Authorization Bearer header; skipping access JTI blacklist")
 
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         refresh_token = request.data.get("refresh")
 
         if not refresh_token:
@@ -171,6 +196,9 @@ class TokenValidationAPIView(APIView):
     authentication_classes = []
 
     def post(self, request):
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         token_type = request.data.get("token_type", "access")
         token = request.data.get("token")
 

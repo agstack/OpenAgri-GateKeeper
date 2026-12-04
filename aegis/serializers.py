@@ -3,19 +3,36 @@
 from typing import cast, TYPE_CHECKING
 
 from django.contrib.auth import get_user_model
-from django.db.models import Q
+from django.contrib.auth.models import update_last_login
 
+from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from aegis.auth_backends import check_sign_in, find_sign_in_account
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
 
 if TYPE_CHECKING:
     from aegis.models import DefaultAuthUserExtend
 
 
+class _TextField(serializers.CharField):
+    """A CharField that refuses numbers instead of turning them into text. The sign-in lockout counts
+    failures per username only when the username is text, so a number must not reach the password check."""
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields[self.username_field] = _TextField(write_only=True)
+
     @classmethod
     def get_token(cls, user):
         user = cast("DefaultAuthUserExtend", user)
@@ -30,27 +47,20 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
-        # Extract username/email and service_name from the request data
-        login_identifier = (attrs.get("username") or "").strip()  # Can be either username or email
+        # Can be either the username or the email.
+        login_identifier = attrs.get(self.username_field) or ""
+        user = check_sign_in(
+            find_sign_in_account(login_identifier, get_user_model().objects.filter(status=1)),
+            attrs.get("password"),
+        )
+        if user is None or not api_settings.USER_AUTHENTICATION_RULE(user):
+            # One message and status for an unknown account, a disabled one and a wrong password,
+            # so a failed sign-in does not reveal whether the account exists.
+            raise AuthenticationFailed(self.error_messages["no_active_account"], "no_active_account")
 
-        # Get the user model
-        user_model = get_user_model()
-
-        if not login_identifier:
-            raise AuthenticationFailed("No active account found with the given credentials.")
-
-        user = user_model.objects.filter(
-            Q(username__iexact=login_identifier) | Q(email__iexact=login_identifier),
-            status=1,
-        ).first()
-
-        if not user:
-            raise AuthenticationFailed("No active account found with the given credentials.")
-
-        attrs["username"] = user.username
-
-        # Authenticate first (sets self.user if credentials are valid)
-        super().validate(attrs)
+        self.user = user
+        if api_settings.UPDATE_LAST_LOGIN:
+            update_last_login(None, user)
 
         # Mint a fresh pair so we can safely add rjti and avoid re-parsing strings
         # Note: get_token actually returns a RefreshToken; we cast to satisfy PyCharm.
