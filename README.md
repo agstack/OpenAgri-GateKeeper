@@ -165,7 +165,7 @@ Proxy upstream policy:
 
 Temporary registration provisioning:
 
-- `GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION` — create one sample farm and parcel for each new temporary tenant
+- `GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION` — create one sample farm and parcel for each new temporary tenant. Off by default: new accounts start without a farm
 - `GK_FARM_PROVISION_TIMEOUT_SECONDS` — connect/read timeout for each FarmCalendar request
 
 The sample data is selected from 100 synthetic profiles in
