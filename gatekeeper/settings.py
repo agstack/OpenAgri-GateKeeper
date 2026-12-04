@@ -1,6 +1,7 @@
 # gatekeeper/settings.py
 
 import dj_database_url
+import json
 import os
 import re
 
@@ -33,6 +34,42 @@ JWT_ACCESS_TOKEN_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "60"))
 JWT_REFRESH_TOKEN_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "30"))
 LOGIN_THROTTLE_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_ATTEMPTS", "5"))
 LOGIN_THROTTLE_WINDOW_SECONDS = int(os.getenv("LOGIN_THROTTLE_WINDOW_SECONDS", "600"))
+# Failed sign-ins are counted per username and address (LOGIN_THROTTLE_ATTEMPTS, the normal
+# lockout), per username from any address, and per address over all usernames (password
+# spraying). The wider limits are higher so one person cannot easily lock out another.
+LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS", "20"))
+LOGIN_THROTTLE_IP_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IP_ATTEMPTS", "50"))
+# How many reverse proxies in front of GateKeeper add to X-Forwarded-For (1 for Traefik alone).
+# The client address is read that many entries from the right; entries further left are written
+# by the client and never trusted. 0 uses the socket address. Also used by DRF's throttles.
+GATEKEEPER_TRUSTED_PROXY_COUNT = max(0, int(os.getenv("GATEKEEPER_TRUSTED_PROXY_COUNT", "1")))
+# Refresh-token rotation: each refresh returns a new refresh token and blacklists the old one.
+# Turn on only where the dashboard version that keeps rotated refresh tokens is deployed;
+# older dashboards ignore the new token and would be signed out after their first refresh.
+JWT_ROTATE_REFRESH_TOKENS = _env_flag("JWT_ROTATE_REFRESH_TOKENS")
+# Largest request body GateKeeper accepts (and so forwards to a service), in megabytes.
+# Larger uploads get a JSON 413 answer. The User Dashboard checks the same limit (MAX_UPLOAD_MB).
+GATEKEEPER_MAX_UPLOAD_MB = float(os.getenv("GATEKEEPER_MAX_UPLOAD_MB", "10"))
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(GATEKEEPER_MAX_UPLOAD_MB * 1024 * 1024)
+# How long the proxy waits for a service, in seconds: to connect, and between two pieces of its
+# answer (not for the whole answer, so long downloads still finish). The services run next to
+# GateKeeper, so one that can't accept a connection within a few seconds is down.
+GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT", "5")))
+GATEKEEPER_UPSTREAM_READ_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_READ_TIMEOUT", "120")))
+# Registered service name (as in /api/proxy/<name>/...) -> service code in the entitlement
+# table (ServiceMaster). The proxy checks each request's action (view/add/edit/delete) against
+# the user's entitlement for that code. Services not listed here, or whose code is not in the
+# entitlement table, are not checked this way. FarmCalendar has its own, scope-aware check.
+GATEKEEPER_SERVICE_CODE_MAP = {
+    "weather_data": "WD",
+    "irrigation": "IRM",
+    "pdm": "PDM",
+    "reporting": "RP",
+}
+if os.getenv("GATEKEEPER_SERVICE_CODE_MAP"):
+    GATEKEEPER_SERVICE_CODE_MAP = json.loads(os.environ["GATEKEEPER_SERVICE_CODE_MAP"])
+# New account registrations allowed per client address.
+GATEKEEPER_REGISTRATION_RATE = os.getenv("GATEKEEPER_REGISTRATION_RATE", "10/hour")
 GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
     value.strip()
     for value in os.getenv("GK_ALLOWED_UPSTREAMS", "").split(",")
@@ -187,7 +224,9 @@ for base in BASE_DOMAINS:
 # De-duplicate (preserve order)
 CORS_ALLOWED_ORIGIN_REGEXES = list(dict.fromkeys(CORS_ALLOWED_ORIGIN_REGEXES))
 
-CORS_ALLOW_CREDENTIALS = True
+# The dashboard sends bearer tokens, not cookies, so it does not need credentialed CORS.
+# Kept on by default for other clients; set GATEKEEPER_CORS_ALLOW_CREDENTIALS=false if none need it.
+CORS_ALLOW_CREDENTIALS = _env_flag("GATEKEEPER_CORS_ALLOW_CREDENTIALS", True)
 
 CORS_ALLOW_HEADERS = ["authorization", "content-type", "x-csrftoken"]
 CORS_ALLOW_METHODS = ["GET", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"]
@@ -376,8 +415,8 @@ REVERSE_PROXY_MAPPING = {
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=JWT_ACCESS_TOKEN_MINUTES),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=JWT_REFRESH_TOKEN_DAYS),
-    'ROTATE_REFRESH_TOKENS': False,
-    # 'BLACKLIST_AFTER_ROTATION': True, # Don't need this as refresh token rotation is false
+    'ROTATE_REFRESH_TOKENS': JWT_ROTATE_REFRESH_TOKENS,
+    'BLACKLIST_AFTER_ROTATION': JWT_ROTATE_REFRESH_TOKENS,
     'UPDATE_LAST_LOGIN': True,
 
     'ALGORITHM': JWT_ALG,
@@ -410,8 +449,22 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_THROTTLE_RATES': {
         'user': '10000/day',
-        'anon': '100/hour'
-    }
+        'anon': '100/hour',
+        'register': GATEKEEPER_REGISTRATION_RATE,
+    },
+    # Read the client address the same way as the sign-in lockout (see GATEKEEPER_TRUSTED_PROXY_COUNT).
+    'NUM_PROXIES': GATEKEEPER_TRUSTED_PROXY_COUNT,
+}
+
+# 'default' stays in memory: DRF's request throttles use it on every call. Sign-in lockout
+# counts use 'security', a database table, so they survive restarts and are shared by every
+# GateKeeper process and replica. The table is created by `manage.py createcachetable`.
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'security': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'gatekeeper_security_cache',
+    },
 }
 
 # OAUTH2_PROVIDER = {

@@ -69,6 +69,10 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING('auth_user table not found. Running migrations...'))
             call_command('migrate')
 
+        # Database cache tables (e.g. the sign-in lockout counts); does nothing if they exist.
+        self.stdout.write(self.style.SUCCESS('Ensuring cache tables exist...'))
+        call_command('createcachetable')
+
         # Refresh collected assets on every startup so a persisted Docker
         # volume cannot keep stale files after an application update.
         self.stdout.write(self.style.SUCCESS('Collecting static files...'))
