@@ -1,5 +1,7 @@
 # gatekeeper/urls.py
 
+import logging
+
 from django.contrib import admin
 from django.contrib.auth import logout
 from django.db import connection
@@ -18,6 +20,9 @@ from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, Reg
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
 from .common import custom_page_not_found_view
 
+LOG = logging.getLogger(__name__)
+
+
 def robots_txt(request):
     return HttpResponse("User-agent: *\nDisallow: /", content_type="text/plain")
 
@@ -27,8 +32,10 @@ def health_check(request):
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
         return JsonResponse({"status": "ready"}, status=200)
-    except Exception as e:
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
+    except Exception:
+        # The page is public: log the database error, don't show it.
+        LOG.exception("Health check: database not reachable")
+        return JsonResponse({"status": "error"}, status=500)
 
 
 def admin_logout_redirect(request):

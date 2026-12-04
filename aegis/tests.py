@@ -1051,3 +1051,26 @@ class FarmCalendarCacheStampingTests(TestCase):
 
         row = FarmCalendarResourceCache.objects.get(resource_type="farm", resource_id=FARM_A)
         self.assertEqual(row.tenant_id, self.tenant_a.id)
+
+
+class HealthCheckTests(TestCase):
+    def test_health_check_answers_without_a_redirect(self):
+        response = self.client.get("/healthz")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ready"})
+
+    def test_other_paths_without_a_slash_still_get_one(self):
+        response = self.client.get("/api/whoami")
+
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/api/whoami/")
+
+    def test_database_errors_are_logged_not_shown(self):
+        broken = Mock()
+        broken.cursor.side_effect = RuntimeError("Access denied for user 'gk'@'10.0.0.5'")
+        with patch("gatekeeper.urls.connection", broken), self.assertLogs("gatekeeper.urls", level="ERROR"):
+            response = self.client.get("/healthz")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"status": "error"})
