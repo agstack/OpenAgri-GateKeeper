@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
-from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from datetime import datetime, timezone
 
@@ -22,7 +22,10 @@ from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarReso
 from aegis.serializers import CustomTokenObtainPairSerializer
 from aegis.services.auth_services import register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
-from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
+from aegis.throttles import (
+    TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
+    register_login_failure,
+)
 
 logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
@@ -51,6 +54,10 @@ def _is_fc_service_payload(service_payload):
 @method_decorator(never_cache, name='dispatch')
 class LoginAPIView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+    # Sign-in requests per client address (GATEKEEPER_LOGIN_RATE), counted apart from other requests
+    # so session renewals can't use them up. Wrong passwords are limited by the lockout below.
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request, *args, **kwargs):
         refused = _not_a_json_object(request)
@@ -81,6 +88,17 @@ class LoginAPIView(TokenObtainPairView):
         elif response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED}:
             register_login_failure(request, identifier=identifier)
         return response
+
+
+@method_decorator(never_cache, name='dispatch')
+class TokenRefreshAPIView(TokenRefreshView):
+    """
+    SimpleJWT's refresh, with its own request rates instead of the shared anonymous one: per account
+    (GATEKEEPER_TOKEN_REFRESH_RATE), read from the refresh token, so people behind one address don't
+    use up each other's renewals; tokens that aren't genuine per client address
+    (GATEKEEPER_INVALID_TOKEN_REFRESH_RATE). See aegis/throttles.py.
+    """
+    throttle_classes = [TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle]
 
 
 @method_decorator(never_cache, name='dispatch')

@@ -18,6 +18,11 @@ def _match_rank(user, identifier):
     return 4
 
 
+def sign_in_accounts():
+    """The accounts the API sign-in chooses from: those not deleted (status 1)."""
+    return get_user_model().objects.filter(status=1)
+
+
 def find_sign_in_account(identifier, queryset=None):
     """
     The one account a sign-in name (username or email) refers to, or None.

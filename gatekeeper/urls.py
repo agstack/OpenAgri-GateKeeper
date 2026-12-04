@@ -8,13 +8,11 @@ from django.db import connection
 from django.http import HttpResponse, JsonResponse, HttpResponseRedirect
 from django.urls import path, include, re_path
 
-from rest_framework_simplejwt.views import TokenRefreshView
-
 from aegis.views import LoginView, RegisterView, WhoAmIView
 from aegis.views.home_view import HomeView
 from aegis.views.api.auth_views import (
-    LoginAPIView, LogoutAPIView, RegisterAPIView, TokenValidationAPIView, MeAPIView, FarmCalendarScopeAPIView,
-    FarmCalendarCatalogAPIView
+    LoginAPIView, LogoutAPIView, RegisterAPIView, TokenRefreshAPIView, TokenValidationAPIView, MeAPIView,
+    FarmCalendarScopeAPIView, FarmCalendarCatalogAPIView
 )
 from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, RegisterServiceAPIView,
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
@@ -60,7 +58,7 @@ urlpatterns = [
     path('api/logout/', LogoutAPIView.as_view(), name='api_logout'),
     path('api/register/', RegisterAPIView.as_view(), name='api_register'),
     path('api/validate_token/', TokenValidationAPIView.as_view(), name='validate_token'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/refresh/', TokenRefreshAPIView.as_view(), name='token_refresh'),
 
     path('api/register_service/', RegisterServiceAPIView.as_view(), name='register_service'),
     path('api/service_directory/', ServiceDirectoryAPIView.as_view(), name='service_directory'),

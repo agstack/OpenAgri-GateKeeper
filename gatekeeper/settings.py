@@ -68,8 +68,22 @@ GATEKEEPER_SERVICE_CODE_MAP = {
 }
 if os.getenv("GATEKEEPER_SERVICE_CODE_MAP"):
     GATEKEEPER_SERVICE_CODE_MAP = json.loads(os.environ["GATEKEEPER_SERVICE_CODE_MAP"])
-# New account registrations allowed per client address.
+# New account registrations allowed per client address. Every attempt counts, refused ones too.
 GATEKEEPER_REGISTRATION_RATE = os.getenv("GATEKEEPER_REGISTRATION_RATE", "10/hour")
+# Request rates for signing in and renewing a session, as "<number>/<second|minute|hour|day>".
+# Each has its own count instead of the shared anonymous rate (100/hour per address), under which
+# session renewals used up sign-ins and people behind one address (an event, an office) locked
+# each other out. See aegis/throttles.py.
+# - Sign-in requests (api/login/) per client address. Wrong passwords are also limited by the
+#   lockout above (LOGIN_THROTTLE_*), so this only has to stop floods.
+GATEKEEPER_LOGIN_RATE = os.getenv("GATEKEEPER_LOGIN_RATE", "60/minute")
+# - Session renewals (api/token/refresh/) per account, read from the refresh token, wherever they
+#   come from. The dashboard renews about once per access-token lifetime (JWT_ACCESS_TOKEN_MINUTES),
+#   once for all its tabs; the rate leaves room for several devices or people on a shared account.
+GATEKEEPER_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_TOKEN_REFRESH_RATE", "120/hour")
+# - Session renewals whose refresh token is not genuine (malformed, expired, signed with another
+#   key), per client address. Those people have to sign in again anyway.
+GATEKEEPER_INVALID_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_INVALID_TOKEN_REFRESH_RATE", "300/hour")
 GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
     value.strip()
     for value in os.getenv("GK_ALLOWED_UPSTREAMS", "").split(",")
@@ -451,6 +465,9 @@ REST_FRAMEWORK = {
         'user': '10000/day',
         'anon': '100/hour',
         'register': GATEKEEPER_REGISTRATION_RATE,
+        'login': GATEKEEPER_LOGIN_RATE,
+        'token_refresh': GATEKEEPER_TOKEN_REFRESH_RATE,
+        'token_refresh_invalid': GATEKEEPER_INVALID_TOKEN_REFRESH_RATE,
     },
     # Read the client address the same way as the sign-in lockout (see GATEKEEPER_TRUSTED_PROXY_COUNT).
     'NUM_PROXIES': GATEKEEPER_TRUSTED_PROXY_COUNT,

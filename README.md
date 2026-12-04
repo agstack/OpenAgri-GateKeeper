@@ -143,6 +143,8 @@ Sign-in lockout and client address:
 - `LOGIN_THROTTLE_WINDOW_SECONDS` — counting window and lockout length (default 600)
 - `GATEKEEPER_TRUSTED_PROXY_COUNT` — reverse proxies in front of GK that append to `X-Forwarded-For` (default 1, e.g. Traefik alone; use 2 for Traefik plus nginx, 0 when GK is reached directly). The client address is read that many entries from the right; anything further left is written by the client and is not trusted. Also used by the request throttles.
 
+A username and the email of the same account share one budget: failures are also counted per account, with the same two limits as a username. When the account's budget is used up under its other name, the attempt is refused like a wrong password (the password is not checked) rather than with a `429`, so the lockout never shows that two names belong to one account, or that it exists.
+
 Lockout counts are kept in the `security` cache, a database table (`gatekeeper_security_cache`) created by `initial_setup` via `createcachetable`, so they are shared by all GK processes and survive restarts.
 
 Requests and registration:
@@ -153,6 +155,9 @@ Requests and registration:
 - `GATEKEEPER_CHANNEL_TIMEOUT_SECONDS` — a connection that sends or receives nothing for this long is closed (default 60).
 - `GATEKEEPER_OUTPUT_BUFFER_MB` — how much of an answer may wait for a slow browser before the thread pauses for it (default 64). Above 1 MB waitress keeps it in a temporary file, not in memory, so large lists no longer tie up a thread while a phone downloads them.
 - `GATEKEEPER_REGISTRATION_RATE` — new accounts per client address through `/api/register/` (default `10/hour`)
+- `GATEKEEPER_LOGIN_RATE` — sign-in requests per client address through `/api/login/` (default `60/minute`). Counted apart from other requests, so session renewals cannot use up sign-ins; wrong passwords are limited by the lockout above.
+- `GATEKEEPER_TOKEN_REFRESH_RATE` — session renewals through `/api/token/refresh/` per account, read from the refresh token (default `120/hour`), so people behind one address (an event, an office) don't use up each other's renewals
+- `GATEKEEPER_INVALID_TOKEN_REFRESH_RATE` — renewals whose refresh token is not genuine (malformed, expired, signed with another key), per client address (default `300/hour`)
 - `GATEKEEPER_SERVICE_CODE_MAP` — JSON object mapping registered service names to entitlement service codes, used by the proxy's per-service action check (default `{"weather_data": "WD", "irrigation": "IRM", "pdm": "PDM", "reporting": "RP"}`)
 - `GATEKEEPER_CORS_ALLOW_CREDENTIALS` — credentialed CORS (default `true`). The User Dashboard uses bearer tokens and does not need it.
 

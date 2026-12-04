@@ -1,6 +1,6 @@
 """
-Security hardening tests: sign-in lockout, client address behind proxies, refresh-token
-rotation, upload size, proxied error bodies, per-service action checks, time limits on calls to the
+Security hardening tests: sign-in lockout (also per account), request rates of sign-in and session
+renewal, client address behind proxies, refresh-token rotation, upload size, proxied error bodies, per-service action checks, time limits on calls to the
 services and the server limits that keep slow requests from blocking GateKeeper.
 """
 from unittest.mock import Mock, patch
@@ -9,10 +9,12 @@ import requests
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
 from django.core.cache import cache, caches
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
+from rest_framework.throttling import SimpleRateThrottle
 
 from aegis.models import PermissionMaster, RegisteredService, ServiceMaster, Tenant
 from aegis.throttles import get_client_ip
@@ -80,6 +82,149 @@ class LoginLockoutTests(TestCase):
         for i in range(8):
             self._login("wrong", ip=f"198.51.100.{i + 1}")
         self.assertEqual(self._login("Correct-horse-1", ip="198.51.100.200").status_code, 429)
+
+
+@override_settings(
+    LOGIN_THROTTLE_ATTEMPTS=5, LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS=8, LOGIN_THROTTLE_WINDOW_SECONDS=600
+)
+class AccountLockoutTests(TestCase):
+    """A username and the email of one account share one budget, without a 429 that would show it."""
+
+    def setUp(self):
+        cache.clear()
+        caches["security"].clear()
+        self.client = APIClient()
+        get_user_model().objects.create_user(
+            username="farmer", email="farmer@example.com", password="Correct-horse-1"
+        )
+
+    def _login(self, username, password, ip="203.0.113.10"):
+        return self.client.post(
+            reverse("api_login"), {"username": username, "password": password}, format="json", REMOTE_ADDR=ip
+        )
+
+    def test_username_and_email_share_one_budget_per_address(self):
+        for name in ("farmer", "farmer", "farmer", "FARMER@example.com", "farmer@example.com"):
+            self.assertEqual(self._login(name, "Wrong-horse-1").status_code, 401)
+        # Neither name has five failures of its own, but the account has.
+        self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 401)
+        self.assertEqual(self._login("farmer", "Correct-horse-1", ip="203.0.113.20").status_code, 200)
+
+    def test_username_and_email_share_one_budget_from_anywhere(self):
+        for i in range(4):
+            self._login("farmer", "Wrong-horse-1", ip=f"198.51.100.{i + 1}")
+            self._login("farmer@example.com", "Wrong-horse-1", ip=f"198.51.100.{i + 101}")
+        self.assertEqual(self._login("farmer", "Correct-horse-1", ip="198.51.100.200").status_code, 401)
+
+    def test_other_name_of_a_locked_account_answers_like_an_unknown_name(self):
+        for _ in range(5):
+            self._login("farmer", "Wrong-horse-1")
+        self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 429)
+
+        def attempts(name, password):
+            return [self._login(name, password) for _ in range(6)]
+
+        own_email = attempts("farmer@example.com", "Correct-horse-1")
+        unknown = attempts("nobody@example.com", "Correct-horse-1")
+        self.assertEqual([r.status_code for r in own_email], [401] * 5 + [429])
+        self.assertEqual([r.status_code for r in own_email], [r.status_code for r in unknown])
+        self.assertEqual(own_email[0].json(), unknown[0].json())
+        self.assertEqual(own_email[-1].json().keys(), unknown[-1].json().keys())
+
+    def test_a_paused_account_is_refused_without_checking_the_password(self):
+        for _ in range(5):
+            self._login("farmer@example.com", "Wrong-horse-1")
+        # Same work as for an unknown name: one hash of the typed password, no check against the account's.
+        with patch("django.contrib.auth.base_user.make_password", wraps=make_password) as hashed, \
+                patch("django.contrib.auth.base_user.AbstractBaseUser.check_password") as checked:
+            self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 401)
+        hashed.assert_called_once_with("Correct-horse-1")
+        checked.assert_not_called()
+
+    def test_successful_sign_in_clears_the_account_count(self):
+        for _ in range(4):
+            self._login("farmer@example.com", "Wrong-horse-1")
+        self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 200)
+        for _ in range(4):
+            self._login("farmer", "Wrong-horse-1")
+        self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 200)
+
+
+class RequestRateTests(TestCase):
+    """Sign-in and session renewal have their own rates, not the shared anonymous one."""
+
+    def setUp(self):
+        cache.clear()
+        caches["security"].clear()
+        self.client = APIClient()
+        for name in ("grower", "picker"):
+            get_user_model().objects.create_user(
+                username=name, email=f"{name}@example.com", password="Correct-horse-1"
+            )
+
+    def _rates(self, **rates):
+        # DRF reads the rates once, into a dict that every throttle class shares.
+        return patch.dict(SimpleRateThrottle.THROTTLE_RATES, rates)
+
+    def _login(self, username="grower", ip="203.0.113.10"):
+        return self.client.post(
+            reverse("api_login"), {"username": username, "password": "Correct-horse-1"},
+            format="json", REMOTE_ADDR=ip,
+        )
+
+    def _refresh(self, token, ip="203.0.113.10"):
+        return self.client.post(reverse("token_refresh"), {"refresh": token}, format="json", REMOTE_ADDR=ip)
+
+    def test_default_rates(self):
+        rates = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
+        self.assertEqual(rates["login"], "60/minute")
+        self.assertEqual(rates["token_refresh"], "120/hour")
+        self.assertEqual(rates["token_refresh_invalid"], "300/hour")
+        self.assertEqual(rates["register"], "10/hour")
+
+    def test_renewals_do_not_use_up_sign_ins(self):
+        with self._rates(anon="2/hour", login="3/minute", token_refresh="100/hour"):
+            refresh = self._login().json()["refresh"]
+            for _ in range(10):
+                self.assertEqual(self._refresh(refresh).status_code, 200)
+            self.assertEqual(self._login().status_code, 200)
+
+    def test_sign_ins_are_limited_per_address(self):
+        with self._rates(login="2/minute"):
+            self.assertEqual(self._login().status_code, 200)
+            self.assertEqual(self._login("picker").status_code, 200)
+            refused = self._login()
+            self.assertEqual(refused.status_code, 429)
+            self.assertIn("Retry-After", refused)
+            self.assertEqual(self._login(ip="203.0.113.20").status_code, 200)
+
+    def test_renewals_are_counted_per_account_not_per_address(self):
+        with self._rates(token_refresh="3/hour"):
+            grower = self._login().json()["refresh"]
+            picker = self._login("picker").json()["refresh"]
+            for _ in range(3):
+                self.assertEqual(self._refresh(grower).status_code, 200)
+            self.assertEqual(self._refresh(grower).status_code, 429)
+            self.assertEqual(self._refresh(grower, ip="198.51.100.7").status_code, 429)
+            # Someone else behind the same address still renews.
+            self.assertEqual(self._refresh(picker).status_code, 200)
+
+    def test_tokens_that_are_not_genuine_are_counted_per_address(self):
+        with self._rates(token_refresh_invalid="2/hour", token_refresh="100/hour"):
+            grower = self._login().json()["refresh"]
+            forged = grower[:-4] + ("AAAA" if not grower.endswith("AAAA") else "BBBB")
+            self.assertEqual(self._refresh(forged).status_code, 401)
+            self.assertEqual(self._refresh("not-a-token").status_code, 401)
+            self.assertEqual(self._refresh("not-a-token").status_code, 429)
+            self.assertEqual(self._refresh("not-a-token", ip="203.0.113.20").status_code, 401)
+            # A genuine token from that address is counted against its account instead.
+            self.assertEqual(self._refresh(grower).status_code, 200)
+
+    def test_an_access_token_is_not_taken_for_a_refresh_token(self):
+        with self._rates(token_refresh_invalid="1/hour", token_refresh="100/hour"):
+            access = self._login().json()["access"]
+            self.assertEqual(self._refresh(access).status_code, 401)
+            self.assertEqual(self._refresh(access).status_code, 429)
 
 
 class ClientAddressTests(SimpleTestCase):

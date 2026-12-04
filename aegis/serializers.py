@@ -2,7 +2,6 @@
 
 from typing import cast, TYPE_CHECKING
 
-from django.contrib.auth import get_user_model
 from django.contrib.auth.models import update_last_login
 
 from rest_framework import serializers
@@ -11,8 +10,9 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from aegis.auth_backends import check_sign_in, find_sign_in_account
+from aegis.auth_backends import check_sign_in, find_sign_in_account, sign_in_accounts
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
+from aegis.throttles import account_sign_in_paused
 
 if TYPE_CHECKING:
     from aegis.models import DefaultAuthUserExtend
@@ -49,10 +49,14 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         # Can be either the username or the email.
         login_identifier = attrs.get(self.username_field) or ""
-        user = check_sign_in(
-            find_sign_in_account(login_identifier, get_user_model().objects.filter(status=1)),
-            attrs.get("password"),
-        )
+        account = find_sign_in_account(login_identifier, sign_in_accounts())
+        request = self.context.get("request")
+        if request is not None and account_sign_in_paused(request, login_identifier, account):
+            # The account has used up its attempts, possibly under its other name (username or
+            # email). Refused like a wrong password without checking the password: a 429 here would
+            # show that the two names belong to one account. See aegis/throttles.py.
+            account = None
+        user = check_sign_in(account, attrs.get("password"))
         if user is None or not api_settings.USER_AUTHENTICATION_RULE(user):
             # One message and status for an unknown account, a disabled one and a wrong password,
             # so a failed sign-in does not reveal whether the account exists.
