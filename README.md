@@ -158,6 +158,7 @@ Requests and registration:
 - `GATEKEEPER_LOGIN_RATE` — sign-in requests per client address through `/api/login/` (default `60/minute`). Counted apart from other requests, so session renewals cannot use up sign-ins; wrong passwords are limited by the lockout above.
 - `GATEKEEPER_TOKEN_REFRESH_RATE` — session renewals through `/api/token/refresh/` per account, read from the refresh token (default `120/hour`), so people behind one address (an event, an office) don't use up each other's renewals
 - `GATEKEEPER_INVALID_TOKEN_REFRESH_RATE` — renewals whose refresh token is not genuine (malformed, expired, signed with another key), per client address (default `300/hour`)
+- `GATEKEEPER_USER_RATE` — requests per signed-in account over all services and the proxy (default `10000/day`). Everyone on a shared account (reviewers, an event) counts towards the same total, so raise it where one is handed out.
 - `GATEKEEPER_SERVICE_CODE_MAP` — JSON object mapping registered service names to entitlement service codes, used by the proxy's per-service action check (default `{"weather_data": "WD", "irrigation": "IRM", "pdm": "PDM", "reporting": "RP"}`)
 - `GATEKEEPER_CORS_ALLOW_CREDENTIALS` — credentialed CORS (default `true`). The User Dashboard uses bearer tokens and does not need it.
 

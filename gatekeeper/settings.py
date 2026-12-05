@@ -84,6 +84,9 @@ GATEKEEPER_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_TOKEN_REFRESH_RATE", "120/
 # - Session renewals whose refresh token is not genuine (malformed, expired, signed with another
 #   key), per client address. Those people have to sign in again anyway.
 GATEKEEPER_INVALID_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_INVALID_TOKEN_REFRESH_RATE", "300/hour")
+# - Requests per signed-in account, over all services and the proxy. Every person on a shared
+#   account (reviewers, an event) counts towards the same total, so raise it where one is handed out.
+GATEKEEPER_USER_RATE = os.getenv("GATEKEEPER_USER_RATE", "10000/day")
 GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
     value.strip()
     for value in os.getenv("GK_ALLOWED_UPSTREAMS", "").split(",")
@@ -462,7 +465,7 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.AnonRateThrottle'
     ],
     'DEFAULT_THROTTLE_RATES': {
-        'user': '10000/day',
+        'user': GATEKEEPER_USER_RATE,
         'anon': '100/hour',
         'register': GATEKEEPER_REGISTRATION_RATE,
         'login': GATEKEEPER_LOGIN_RATE,
