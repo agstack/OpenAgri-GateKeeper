@@ -22,7 +22,7 @@ from aegis.forms import UserRegistrationForm
 from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache
 from aegis.serializers import CustomTokenObtainPairSerializer
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
-from aegis.services.entitlement_service import resolve_service_entitlements_for_user
+from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
 from aegis.throttles import (
     TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
     register_login_failure,
@@ -292,7 +292,8 @@ class MeAPIView(APIView):
             "is_read_only": bool(getattr(u, "is_read_only", False)),
         }
 
-        services_payload = resolve_service_entitlements_for_user(u)
+        # Only the services that run in this installation: the dashboard builds its menu from this list.
+        services_payload = only_installed(resolve_service_entitlements_for_user(u))
 
         return Response({
             "user": user_payload,

@@ -1,5 +1,7 @@
 from collections import defaultdict
 
+from django.conf import settings
+
 from django.db.models import Q
 
 from aegis.models import (
@@ -9,6 +11,8 @@ from aegis.models import (
     ServiceScopeAssignment,
 )
 
+
+from aegis.models import RegisteredService
 
 FC_SERVICE_IDENTIFIERS = {"farmcalendar", "fc"}
 READ_ONLY_ROLE = "read_only"
@@ -290,3 +294,26 @@ def resolve_service_entitlements_for_user(user):
         })
 
     return normalized
+
+
+def installed_service_codes():
+    """
+    The codes of the services that have registered their endpoints here (Farm Calendar as FC, the rest
+    through GATEKEEPER_SERVICE_CODE_MAP). An installation that runs only some services then offers only
+    those, whatever rights an account has on paper.
+    """
+    names = RegisteredService.objects.filter(status=1).values_list("service_name", flat=True).distinct()
+    codes = set()
+    for name in names:
+        if _normalize_service_key(name) in FC_SERVICE_IDENTIFIERS:
+            codes.add("FC")
+        code = settings.GATEKEEPER_SERVICE_CODE_MAP.get(name)
+        if code:
+            codes.add(code)
+    return codes
+
+
+def only_installed(services_payload):
+    """Keeps the entitlements of installed services (see installed_service_codes)."""
+    codes = installed_service_codes()
+    return [s for s in services_payload if s.get("code") in codes]

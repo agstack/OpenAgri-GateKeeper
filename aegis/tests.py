@@ -1113,3 +1113,22 @@ class RegistrationSwitchTests(TestCase):
         response = self.client.get(reverse("login"))
 
         self.assertContains(response, reverse("register"))
+
+
+class InstalledServiceCodesTests(TestCase):
+    """/api/me offers only the services that have registered their endpoints in this installation."""
+
+    def test_nothing_registered_means_no_services(self):
+        from aegis.services.entitlement_service import installed_service_codes, only_installed
+        self.assertEqual(installed_service_codes(), set())
+        self.assertEqual(only_installed([{"code": "FC"}, {"code": "PDM"}]), [])
+
+    def test_registered_services_are_mapped_to_codes(self):
+        from aegis.models import RegisteredService
+        from aegis.services.entitlement_service import installed_service_codes, only_installed
+        RegisteredService.objects.create(base_url="http://farmcalendar:8002/", service_name="farmcalendar", endpoint="api/v1/Farms/", methods=["GET"])
+        RegisteredService.objects.create(base_url="http://pdm:8003/", service_name="pdm", endpoint="api/v1/pest/", methods=["GET"])
+        RegisteredService.objects.create(base_url="http://weathersrv:8004/", service_name="weather_data", endpoint="api/data/forecast5/", status=0, methods=["GET"])
+        self.assertEqual(installed_service_codes(), {"FC", "PDM"})
+        payload = [{"code": "FC"}, {"code": "PDM"}, {"code": "WD"}, {"code": "RP"}]
+        self.assertEqual([s["code"] for s in only_installed(payload)], ["FC", "PDM"])
