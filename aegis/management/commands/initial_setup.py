@@ -100,10 +100,12 @@ class Command(BaseCommand):
         # the services never hold a person's password. Created once; a changed password is not applied.
         service_username = os.getenv('SERVICE_ACCOUNT_USERNAME')
         service_password = os.getenv('SERVICE_ACCOUNT_PASSWORD')
+        # E-mail addresses are unique per account, so the service account gets a non-routable one of its own.
+        service_email = os.getenv('SERVICE_ACCOUNT_EMAIL') or f'{service_username}@service.invalid'
         if service_username and service_password:
             if not user.objects.filter(username=service_username).exists():
                 self.stdout.write(self.style.WARNING('Service account does not exist. Creating it...'))
-                user.objects.create_superuser(username=service_username, email='', password=service_password)
+                user.objects.create_superuser(username=service_username, email=service_email, password=service_password)
                 self.stdout.write(self.style.SUCCESS('Service account successfully created.'))
             else:
                 self.stdout.write(self.style.SUCCESS('Service account already exists.'))

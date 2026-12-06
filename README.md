@@ -135,6 +135,7 @@ Optional second account for the services (`initial_setup` creates it when both a
 
 - `SERVICE_ACCOUNT_USERNAME`
 - `SERVICE_ACCOUNT_PASSWORD`
+- `SERVICE_ACCOUNT_EMAIL` (optional; default `<username>@service.invalid`, since e-mail addresses are unique per account)
 
 JWT:
 
