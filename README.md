@@ -125,6 +125,8 @@ Database and runtime:
 - `DJANGO_STATIC_ROOT` (default `assets/` in the project folder)
 - `EXTRA_ALLOWED_HOSTS` — comma-separated host names GK answers to besides `localhost`, `127.0.0.1` and `[::1]`. Entries written as a base domain (`.example.com` or `example.com`) also make `https://` origins of that domain and its subdomains trusted for CSRF and allowed for CORS on `/api/`
 
+At every start `initial_setup` also makes sure the five services (FC, PDM, WD, IRM, RP), their four actions and the roles viewer, moderator and admin exist; platform admins' rights are derived from them.
+
 Superuser bootstrap (`initial_setup` creates this superuser when no user with that username exists):
 
 - `SUPERUSER_USERNAME`

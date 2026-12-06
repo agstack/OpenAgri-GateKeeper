@@ -10,6 +10,15 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 from django.contrib.auth import get_user_model
 
+from aegis.models import PermissionMaster, ServiceMaster, ServiceRole
+
+# The OpenAgri services, their actions and the three standard roles. Created once in every database;
+# platform admins' rights are derived from these rows, so without them no one can use anything.
+SERVICES = [("FC", "Farm Calendar"), ("PDM", "Pest & Disease Management"), ("WD", "Weather Data"),
+            ("IRM", "Irrigation Management"), ("RP", "Reporting")]
+ACTIONS = ("view", "add", "edit", "delete")
+ROLES = {"viewer": ["view"], "moderator": ["view", "add", "edit"], "admin": ["view", "add", "edit", "delete"]}
+
 
 # Make sure migrations folder inside backend app contains an empty __init__.py file
 
@@ -49,6 +58,23 @@ class Command(BaseCommand):
 
             return len(unapplied) > 0
 
+    def seed_services(self):
+        """Make sure every service, its actions and its roles exist (adds what is missing, changes nothing)."""
+        created = 0
+        for code, name in SERVICES:
+            service, made = ServiceMaster.objects.get_or_create(service_code=code, defaults={"service_name": name, "status": 1})
+            created += int(made)
+            perms = {}
+            for action in ACTIONS:
+                perms[action], _ = PermissionMaster.objects.get_or_create(service=service, action=action, defaults={"status": 1})
+            for role_code, actions in ROLES.items():
+                role, role_made = ServiceRole.objects.get_or_create(
+                    tenant=None, service=service, role_code=role_code,
+                    defaults={"role_name": role_code.title(), "description": f"{role_code.title()} role for {name}", "status": 1})
+                if role_made:
+                    role.permissions.set([perms[a] for a in actions])
+        self.stdout.write(self.style.SUCCESS(f'Services: {len(SERVICES)} ({created} created), actions and roles in place.'))
+
     def handle(self, *args, **options):
         self.stdout.write(self.style.SUCCESS('Checking for migration changes...'))
 
@@ -77,6 +103,8 @@ class Command(BaseCommand):
         # volume cannot keep stale files after an application update.
         self.stdout.write(self.style.SUCCESS('Collecting static files...'))
         call_command('collectstatic', '--noinput')
+
+        self.seed_services()
 
         self.stdout.write(self.style.SUCCESS('Checking for superuser...'))
         user = get_user_model()
