@@ -298,6 +298,7 @@ class MeAPIView(APIView):
         return Response({
             "user": user_payload,
             "services": services_payload,
+            "notice": settings.GATEKEEPER_OPERATOR_MESSAGE or None,
         }, status=status.HTTP_200_OK)
 
 

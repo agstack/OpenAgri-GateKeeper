@@ -97,6 +97,8 @@ GATEKEEPER_ALLOW_HTTP_UPSTREAMS = _env_flag("GK_ALLOW_HTTP_UPSTREAMS")
 # On unless switched off. Off where accounts are handed out rather than made by people themselves:
 # the register page and api/register/ then refuse, and the sign-in page has no "Register" link.
 GATEKEEPER_ALLOW_REGISTRATION = _env_flag("GK_ALLOW_REGISTRATION", default=True)
+# A short message from the person running the installation (maintenance, say), shown to everyone signed in.
+GATEKEEPER_OPERATOR_MESSAGE = os.getenv("GK_OPERATOR_MESSAGE", "").strip()
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",
