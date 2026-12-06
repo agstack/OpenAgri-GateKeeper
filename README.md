@@ -64,19 +64,22 @@ GK exposes:
 
 - `POST /api/login/`
 - `POST /api/logout/`
+- `POST /api/register/` (refused with `403` when `GK_ALLOW_REGISTRATION=false`)
 - `POST /api/token/refresh/`
 - `POST /api/validate_token/`
 - `GET /api/me/`
+- `GET /api/whoami/`
 - `GET /api/farmcalendar-scopes/`
 - `GET /api/farmcalendar-catalog/`
-- `POST /api/register_service/`
-- `GET /api/service_directory/`
-- `POST /api/delete_service/`
-- `GET|POST|PATCH|DELETE /api/proxy/<path>`
+- `POST /api/register_service/` (platform admins only)
+- `GET /api/service_directory/` (platform admins only)
+- `DELETE /api/delete_service/` (platform admins only; `base_url`, `service_name`, `endpoint` and optional `method` as query parameters)
+- `GET|POST|PUT|PATCH|DELETE /api/proxy/<path>`
+- `GET /healthz` (no trailing slash; `{"status": "ready"}` when the database answers, otherwise `500`)
 
 See:
 
-- [API.md](/home/pranav/PyCharm/OpenAgri/GateKeeper/API.md)
+- [API.md](API.md)
 
 ## Management Commands
 
@@ -114,14 +117,15 @@ python manage.py sync_farmcalendar_catalog --watch --interval 30
 
 Database and runtime:
 
-- `DATABASE_URL`
-- `APP_HOST`
-- `APP_PORT`
-- `DJANGO_SECRET_KEY`
-- `DJANGO_DEBUG`
-- `DJANGO_STATIC_ROOT`
+- `DATABASE_URL` — used instead of the `DB_*` values below when set. Only the MySQL driver (`mysqlclient`) is installed, so use `mysql://USER:PASSWORD@HOST:PORT/NAME`
+- `DB_USER`, `DB_PASS`, `DB_HOST`, `DB_PORT`, `DB_NAME` — MySQL connection, used when `DATABASE_URL` is not set
+- `APP_HOST` / `APP_PORT` — address and port the waitress server listens on (default `0.0.0.0` / `8001`)
+- `DJANGO_SECRET_KEY` — required; GK does not start without it
+- `DJANGO_DEBUG` (default `false`)
+- `DJANGO_STATIC_ROOT` (default `assets/` in the project folder)
+- `EXTRA_ALLOWED_HOSTS` — comma-separated host names GK answers to besides `localhost`, `127.0.0.1` and `[::1]`. Entries written as a base domain (`.example.com` or `example.com`) also make `https://` origins of that domain and its subdomains trusted for CSRF and allowed for CORS on `/api/`
 
-Superuser bootstrap:
+Superuser bootstrap (`initial_setup` creates this superuser when no user with that username exists):
 
 - `SUPERUSER_USERNAME`
 - `SUPERUSER_EMAIL`
@@ -129,10 +133,10 @@ Superuser bootstrap:
 
 JWT:
 
-- `JWT_SIGNING_KEY`
-- `JWT_ALG`
-- `JWT_ACCESS_TOKEN_MINUTES`
-- `JWT_REFRESH_TOKEN_DAYS`
+- `JWT_SIGNING_KEY` — required; GK does not start without it
+- `JWT_ALG` (default `HS256`)
+- `JWT_ACCESS_TOKEN_MINUTES` (default 60)
+- `JWT_REFRESH_TOKEN_DAYS` (default 30)
 - `JWT_ROTATE_REFRESH_TOKENS` — `true` makes every refresh return a new refresh token and blacklist the old one (default `false`). Turn it on only where the User Dashboard version that keeps rotated refresh tokens is deployed; older dashboards ignore the new token and sign people out after their first refresh.
 
 Sign-in lockout and client address:
@@ -165,15 +169,15 @@ Requests and registration:
 
 Proxy upstream policy:
 
-- `GK_ALLOWED_UPSTREAMS` — comma-separated exact service origins, including ports and trailing slashes
-- `GK_ALLOW_PRIVATE_UPSTREAMS` — explicitly permit allowlisted private/Docker-network addresses
-- `GK_ALLOW_HTTP_UPSTREAMS` — explicitly permit allowlisted plain-HTTP origins
+- `GK_ALLOWED_UPSTREAMS` — comma-separated exact service origins, including ports and trailing slashes. `register_service` and the proxy refuse any base URL not listed here (empty: all are refused)
+- `GK_ALLOW_PRIVATE_UPSTREAMS` — explicitly permit allowlisted private/Docker-network addresses (default `false`)
+- `GK_ALLOW_HTTP_UPSTREAMS` — explicitly permit allowlisted plain-HTTP origins (default `false`)
 - `GK_READ_ONLY_POST_ALLOWLIST` — comma-separated `<service name>:<registered endpoint>` routes that read-only users may still `POST` to (calculations and report generation). Defaults to the PDM fuzzy-risk calculations, weather history and reporting routes; see `gatekeeper/settings.py`
 
 Temporary registration provisioning:
 
 - `GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION` — create one sample farm and parcel for each new temporary tenant. Off by default: new accounts start without a farm
-- `GK_FARM_PROVISION_TIMEOUT_SECONDS` — connect/read timeout for each FarmCalendar request
+- `GK_FARM_PROVISION_TIMEOUT_SECONDS` — connect/read timeout for each FarmCalendar request (default 10)
 
 The sample data is selected from 100 synthetic profiles in
 `aegis/data/temporary_farm_profiles.json`. Creation is best-effort: registration
@@ -199,7 +203,7 @@ Fallback sync credentials if dedicated sync credentials are not set:
 
 ## Running Locally
 
-Create your env file and configure the required values first.
+Copy `.env.sample` to `.env` (the compose file reads `.env`) and configure the required values first: the database, `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY` and the superuser variables.
 
 Then run:
 
@@ -207,10 +211,28 @@ Then run:
 docker compose up -d
 ```
 
+The compose file joins the external Docker network `openagri_oa_network`, which must exist first. The MySQL setup in `mysql_docker/` creates it (its `.env.sample` sets `COMPOSE_PROJECT_NAME=openagri`); otherwise run `docker network create openagri_oa_network`. That MySQL is reachable from the GK container as `mysql:3306` and from the host as `127.0.0.1:3312`.
+
+On every start the container runs `python manage.py initial_setup` (migrations, the `security` cache table, `collectstatic`, superuser) and then serves GK with waitress (`run_waitress.py`).
+
 Access:
 
 - site login: `http://localhost:8001/login/`
 - Django admin: `http://localhost:8001/admin/`
+
+## Running Tests
+
+```bash
+python manage.py test aegis
+```
+
+Django creates a separate test database, so the database user needs the right to create one. Without it, run the tests on SQLite instead:
+
+```bash
+DATABASE_URL=sqlite:////tmp/gk_test.sqlite3 python manage.py test aegis
+```
+
+`DJANGO_SECRET_KEY` and `JWT_SIGNING_KEY` must be set; settings also read `.env` from the project folder.
 
 ## Production Notes
 
@@ -220,8 +242,9 @@ Required deployment behavior:
 
 1. set `DJANGO_DEBUG=False`
 2. set `DJANGO_STATIC_ROOT` consistently
-3. run `collectstatic`
+3. run `collectstatic` (the container's `initial_setup` does this on every start)
 4. proxy traffic through Traefik or another reverse proxy
+5. add the public host name(s) to `EXTRA_ALLOWED_HOSTS` and set `GATEKEEPER_TRUSTED_PROXY_COUNT` to match your proxies
 
 If you use a persisted static volume, make sure stale collected assets do not prevent fresh `collectstatic` runs after image updates.
 
@@ -252,9 +275,9 @@ Tenant admins cannot:
 
 ## Further Documentation
 
-- [API.md](/home/pranav/PyCharm/OpenAgri/GateKeeper/API.md)
-- [GK_DASHBOARD_AUTHZ_GUIDE.md](/home/pranav/PyCharm/OpenAgri/GateKeeper/docs/GK_DASHBOARD_AUTHZ_GUIDE.md)
-- [GK_PROXY_PENETRATION_TESTING.md](/home/pranav/PyCharm/OpenAgri/GateKeeper/docs/GK_PROXY_PENETRATION_TESTING.md)
+- [API.md](API.md)
+- [GK_DASHBOARD_AUTHZ_GUIDE.md](docs/GK_DASHBOARD_AUTHZ_GUIDE.md)
+- [GK_PROXY_PENETRATION_TESTING.md](docs/GK_PROXY_PENETRATION_TESTING.md)
 
 # License
 
