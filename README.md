@@ -131,6 +131,11 @@ Superuser bootstrap (`initial_setup` creates this superuser when no user with th
 - `SUPERUSER_EMAIL`
 - `SUPERUSER_PASSWORD`
 
+Optional second account for the services (`initial_setup` creates it when both are set and no user with that username exists; the other services then register their endpoints with it instead of a person's account):
+
+- `SERVICE_ACCOUNT_USERNAME`
+- `SERVICE_ACCOUNT_PASSWORD`
+
 JWT:
 
 - `JWT_SIGNING_KEY` — required; GK does not start without it

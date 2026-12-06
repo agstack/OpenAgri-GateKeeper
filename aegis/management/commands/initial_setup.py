@@ -95,3 +95,15 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS('Superuser successfully created.'))
         else:
             self.stdout.write(self.style.SUCCESS('Superuser already exists.'))
+
+        # Optional second account for the services (registering their endpoints, provisioning): with it,
+        # the services never hold a person's password. Created once; a changed password is not applied.
+        service_username = os.getenv('SERVICE_ACCOUNT_USERNAME')
+        service_password = os.getenv('SERVICE_ACCOUNT_PASSWORD')
+        if service_username and service_password:
+            if not user.objects.filter(username=service_username).exists():
+                self.stdout.write(self.style.WARNING('Service account does not exist. Creating it...'))
+                user.objects.create_superuser(username=service_username, email='', password=service_password)
+                self.stdout.write(self.style.SUCCESS('Service account successfully created.'))
+            else:
+                self.stdout.write(self.style.SUCCESS('Service account already exists.'))
