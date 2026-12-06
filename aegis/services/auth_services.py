@@ -36,6 +36,9 @@ def _create_temporary_tenant():
     raise ValidationError("Could not allocate a temporary SIP. Please try again.")
 
 
+REGISTRATION_CLOSED_MESSAGE = "New accounts can't be created here. Ask the administrator for an account."
+
+
 def register_user(username, email, password, first_name='', last_name=''):
     """Create an event user and an isolated temporary SIP for that user."""
     with transaction.atomic():

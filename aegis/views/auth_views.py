@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 from urllib.parse import urlencode, urlparse, urlunparse, parse_qs
 
 from aegis.forms import UserLoginForm, UserRegistrationForm
-from aegis.services.auth_services import register_user
+from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
 
 
@@ -32,6 +32,7 @@ class LoginView(FormView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["next"] = self.request.GET.get("next", "") or self.request.POST.get("next", "")
+        context["registration_allowed"] = settings.GATEKEEPER_ALLOW_REGISTRATION
         return context
 
     def get(self, request, *args, **kwargs):
@@ -108,6 +109,13 @@ class RegisterView(FormView):
     template_name = "auth/register.html"
     form_class = UserRegistrationForm
     success_url = reverse_lazy("login")
+
+    def dispatch(self, request, *args, **kwargs):
+        # Where accounts are handed out, the page sends people back to sign in.
+        if not settings.GATEKEEPER_ALLOW_REGISTRATION:
+            messages.info(request, REGISTRATION_CLOSED_MESSAGE)
+            return HttpResponseRedirect(reverse_lazy("login"))
+        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

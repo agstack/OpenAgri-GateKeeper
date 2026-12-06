@@ -94,6 +94,9 @@ GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
 )
 GATEKEEPER_ALLOW_PRIVATE_UPSTREAMS = _env_flag("GK_ALLOW_PRIVATE_UPSTREAMS")
 GATEKEEPER_ALLOW_HTTP_UPSTREAMS = _env_flag("GK_ALLOW_HTTP_UPSTREAMS")
+# On unless switched off. Off where accounts are handed out rather than made by people themselves:
+# the register page and api/register/ then refuse, and the sign-in page has no "Register" link.
+GATEKEEPER_ALLOW_REGISTRATION = _env_flag("GK_ALLOW_REGISTRATION", default=True)
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",
@@ -110,6 +113,8 @@ _DEFAULT_READ_ONLY_POST_ALLOWLIST = (
     "pdm:api/v1/fuzzy-risk/calculate/",
     "pdm:api/v1/fuzzy-risk/forecast/",
     "pdm:api/v1/fuzzy-risk/fc/forecast/",
+    # The same risk for a past period, from recorded weather; stores nothing.
+    "pdm:api/v1/fuzzy-risk/fc/historical/",
     "weather_data:api/v1/history/hourly/",
     "weather_data:api/v1/history/daily/",
     "reporting:api/v1/openagri-report/irrigation-report/",

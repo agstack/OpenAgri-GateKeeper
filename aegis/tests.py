@@ -1074,3 +1074,42 @@ class HealthCheckTests(TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json(), {"status": "error"})
+
+
+class RegistrationSwitchTests(TestCase):
+    """GK_ALLOW_REGISTRATION off: no new accounts, through the API or GateKeeper's own register page."""
+
+    data = {
+        "first_name": "Closed",
+        "last_name": "Door",
+        "username": "closed-door",
+        "email": "closed-door@example.com",
+        "password": "temporary-pass-123",
+        "password_confirm": "temporary-pass-123",
+    }
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_api_registration_is_refused_when_switched_off(self):
+        response = self.client.post(reverse("api_register"), self.data, content_type="application/json")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Ask the administrator", response.json()["errors"]["__all__"][0])
+        self.assertFalse(get_user_model().objects.filter(username="closed-door").exists())
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_register_page_sends_people_to_sign_in_when_switched_off(self):
+        response = self.client.post(reverse("register"), self.data)
+
+        self.assertRedirects(response, reverse("login"), fetch_redirect_response=False)
+        self.assertFalse(get_user_model().objects.filter(username="closed-door").exists())
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_sign_in_page_has_no_register_link_when_switched_off(self):
+        response = self.client.get(reverse("login"))
+
+        self.assertNotContains(response, reverse("register"))
+
+    def test_sign_in_page_keeps_the_register_link_by_default(self):
+        response = self.client.get(reverse("login"))
+
+        self.assertContains(response, reverse("register"))

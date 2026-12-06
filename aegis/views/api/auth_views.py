@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -20,7 +21,7 @@ from datetime import datetime, timezone
 from aegis.forms import UserRegistrationForm
 from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache
 from aegis.serializers import CustomTokenObtainPairSerializer
-from aegis.services.auth_services import register_user
+from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
 from aegis.throttles import (
     TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
@@ -110,6 +111,11 @@ class RegisterAPIView(APIView):
     throttle_scope = "register"
 
     def post(self, request):
+        if not settings.GATEKEEPER_ALLOW_REGISTRATION:
+            return Response(
+                {"success": False, "errors": {"__all__": [REGISTRATION_CLOSED_MESSAGE]}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         refused = _not_a_json_object(request)
         if refused is not None:
             return refused
