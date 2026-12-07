@@ -48,10 +48,10 @@ class Command(BaseCommand):
             return False
 
     def check_pending_migrations(self):
-        for connection in connections.all():
-            executor = MigrationExecutor(connection)
+        for db_connection in connections.all():
+            executor = MigrationExecutor(db_connection)
             targets = executor.loader.graph.leaf_nodes()
-            recorder = MigrationRecorder(connection)
+            recorder = MigrationRecorder(db_connection)
             applied = recorder.applied_migrations()
 
             unapplied = [migration for migration in targets if migration not in applied]

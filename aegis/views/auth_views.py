@@ -27,7 +27,6 @@ class LoginView(FormView):
     template_name = "auth/login.html"
     form_class = UserLoginForm
     success_url = reverse_lazy('home')
-    # success_url = reverse_lazy("aegis:dashboard")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -51,7 +50,6 @@ class LoginView(FormView):
         if form.is_valid():
             username = form.cleaned_data["username"]
             password = form.cleaned_data["password"]
-            # service_name = form.cleaned_data["service_name"]
 
             allowed, retry_after = check_login_allowed(request, identifier=username)
             if not allowed:
@@ -63,7 +61,8 @@ class LoginView(FormView):
             try:
                 response = requests.post(
                     login_url,
-                    data={"username": username, "password": password}
+                    data={"username": username, "password": password},
+                    timeout=(settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT),
                 )
             except requests.RequestException as e:
                 form.add_error(None, f"Could not connect to Gatekeeper: {str(e)}")

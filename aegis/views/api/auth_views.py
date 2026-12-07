@@ -28,7 +28,6 @@ from aegis.throttles import (
     register_login_failure,
 )
 
-logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
@@ -208,10 +207,11 @@ class LogoutAPIView(APIView):
             # 2) Also blacklist the refresh for future refresh attempts
             rt.blacklist()  # requires 'rest_framework_simplejwt.token_blacklist' in INSTALLED_APPS+migrations
 
-            # token = RefreshToken(refresh_token)
-            # token.blacklist()
             return Response({"success": "Logged out successfully"}, status=status.HTTP_200_OK)
-        except Exception as e:
+        except TokenError:
+            return Response({"error": "Invalid or expired token"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception("Logout: could not blacklist the refresh token")
             return Response({"error": "Invalid or expired token"}, status=status.HTTP_400_BAD_REQUEST)
 
 

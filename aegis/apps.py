@@ -9,7 +9,7 @@ class AegisConfig(AppConfig):
     verbose_name = 'Aegis'
 
     def ready(self):
-        import aegis.signals
+        import aegis.signals  # noqa: F401  (registers the signal handlers)
         from django.contrib import admin
 
         from aegis.models import BlacklistedAccess, BlacklistedRefresh, CustomPermissions, RequestLog
