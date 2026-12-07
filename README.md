@@ -243,6 +243,8 @@ DATABASE_URL=sqlite:////tmp/gk_test.sqlite3 python manage.py test aegis
 
 `DJANGO_SECRET_KEY` and `JWT_SIGNING_KEY` must be set; settings also read `.env` from the project folder.
 
+GitHub runs `ruff check .` and these tests (on SQLite) on every push to `main` and on every pull request, see `.github/workflows/tests.yml`. The rules ruff checks are in `ruff.toml`; to check locally, install `ruff==0.15.6` and run `ruff check .`.
+
 ## Production Notes
 
 GK is configured to serve static files with WhiteNoise when `DEBUG=False`.
@@ -287,6 +289,7 @@ Tenant admins cannot:
 - [API.md](API.md)
 - [GK_DASHBOARD_AUTHZ_GUIDE.md](docs/GK_DASHBOARD_AUTHZ_GUIDE.md)
 - [GK_PROXY_PENETRATION_TESTING.md](docs/GK_PROXY_PENETRATION_TESTING.md)
+- [SECURITY.md](SECURITY.md): how to report a vulnerability
 
 # License
 

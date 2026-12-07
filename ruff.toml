@@ -1,0 +1,13 @@
+# Code checks for GateKeeper, run on every push by .github/workflows/tests.yml.
+# Check locally with: ruff check .
+line-length = 120
+target-version = "py312"
+extend-exclude = ["aegis/migrations"]
+
+[lint]
+# Ruff's default rule set: syntax errors, undefined or unused names, and similar mistakes.
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Package files gather and re-export the views of their modules.
+"__init__.py" = ["F401", "F403"]
