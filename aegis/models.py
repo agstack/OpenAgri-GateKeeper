@@ -1,4 +1,5 @@
 # aegis/models.py
+"""Database models: tenants, users, services, permissions, grants, token blacklists and caches."""
 
 import uuid
 
@@ -15,11 +16,17 @@ from simple_history.models import HistoricalRecords
 
 
 class ActivePageManager(models.Manager):
+    """Manager that returns only active rows (status 1)."""
+
     def get_queryset(self):
         return super().get_queryset().filter(status=1)
 
 
 class BaseModel(models.Model):
+    """
+    Abstract base with status (1 active, 0 inactive, 2 soft-deleted) and timestamps.
+    `objects` returns every row, `active_objects` only active ones.
+    """
     STATUS_CHOICES = [
         (1, 'Active'),
         (0, 'Inactive'),
@@ -38,6 +45,7 @@ class BaseModel(models.Model):
         abstract = True
 
     def soft_delete(self):
+        """Marks the row deleted (status 2) and records when; the row stays in the database."""
         self.status = 2
         self.deleted_at = timezone.now()
         self.save()
@@ -64,6 +72,10 @@ class Tenant(BaseModel):
         return f"{self.code} - {self.name}"
 
     def soft_delete(self):
+        """
+        Marks the tenant deleted (status 2) and prefixes its code, slug and name so they can be reused.
+        Does nothing when the tenant is already deleted that way.
+        """
         if self.status == 2 and str(self.code).startswith("deleted__"):
             return
         prefix = f"deleted__{self.id.hex[:12]}__"
@@ -79,6 +91,7 @@ class Tenant(BaseModel):
 
 
 class RequestLog(models.Model):
+    """One recorded HTTP request: user, address, path, query, body, method and response status."""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     ip_address = models.CharField(max_length=45)
     user_agent = models.TextField()
@@ -96,6 +109,10 @@ class RequestLog(models.Model):
 
 
 class DefaultAuthUserExtend(AbstractUser, BaseModel):
+    """
+    A user account: Django's user plus its tenant (organisation), tenant-admin and read-only flags.
+    Email addresses are unique. Platform admins are superusers.
+    """
     SERVICE_NAME_CHOICES = [
         ('farm_calendar', 'Farm Calendar'),
         ('gatekeeper', 'Gatekeeper'),
@@ -132,6 +149,7 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
         return f"{self.email} {self.first_name}"
 
     def clean(self):
+        """Refuses a read-only account that is also a superuser, a staff user or a tenant admin."""
         super().clean()
         if self.is_read_only and (self.is_superuser or self.is_staff or self.is_tenant_admin):
             raise ValidationError(
@@ -150,6 +168,10 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
         return f"{suffix}{local}@{domain}"
 
     def soft_delete(self):
+        """
+        Marks the account deleted (status 2), deactivates it and removes staff and tenant-admin rights.
+        Renames the username and email so both can be used again; does nothing if already done.
+        """
         if (
             self.status == 2
             and str(self.username).startswith("deleted__")
@@ -167,6 +189,10 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
 
 
 class RegisteredService(BaseModel):
+    """
+    One endpoint a service registered: its base URL, endpoint path and allowed methods.
+    The proxy at /api/proxy/<service>/<path> forwards matching requests to base_url plus endpoint.
+    """
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                           blank=False, null=False, verbose_name='ID')
     base_url = models.CharField(max_length=255, default="http://127.0.0.1:8001", blank=False, null=False)
@@ -189,6 +215,7 @@ class RegisteredService(BaseModel):
 
 
 class PermissionMaster(BaseModel):
+    """One action (add, edit, view or delete) on one service; a service has each action once."""
     ACTION_CHOICES = (
         ('add', 'add'),
         ('edit', 'edit'),
@@ -213,6 +240,7 @@ class PermissionMaster(BaseModel):
 
 
 class CustomPermissions(BaseModel):
+    """One service action (PermissionMaster) given directly to one user; each pair is unique."""
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                              blank=False, null=False, verbose_name='ID')
 
@@ -230,6 +258,7 @@ class CustomPermissions(BaseModel):
 
 
 class GroupCustomPermissions(BaseModel):
+    """The service actions (PermissionMaster rows) linked to one Django group."""
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                           blank=False, null=False, verbose_name='ID')
 
@@ -275,6 +304,7 @@ class BlacklistedRefresh(BaseModel):
 
     @property
     def is_expired(self) -> bool:
+        """True once the token's own expiry time (expires_at) has passed."""
         return timezone.now() >= self.expires_at
 
 
@@ -305,6 +335,7 @@ class BlacklistedAccess(BaseModel):
 
     @property
     def is_expired(self) -> bool:
+        """True once the token's own expiry time (expires_at) has passed."""
         return timezone.now() >= self.expires_at
 
 
@@ -326,6 +357,10 @@ class ServiceMaster(BaseModel):
         return f"{self.service_name} ({self.service_code})"
 
     def soft_delete(self):
+        """
+        Marks the service deleted (status 2) and prefixes its code and name so they can be reused.
+        Does nothing when the service is already deleted that way.
+        """
         if self.status == 2 and str(self.service_code).startswith("deleted__"):
             return
         code_prefix = f"deleted__{self.pk}__"

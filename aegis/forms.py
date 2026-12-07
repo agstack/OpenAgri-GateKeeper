@@ -1,4 +1,5 @@
 # aegis/forms.py
+"""Forms for creating an account and for the sign-in page."""
 
 from django import forms
 from django.contrib.auth import password_validation
@@ -11,6 +12,10 @@ from .models import DefaultAuthUserExtend
 
 
 class UserRegistrationForm(forms.ModelForm):
+    """
+    New account details: optional names, a username, an email and the password typed twice.
+    Checks that the username and email are not already in use and that the password is acceptable.
+    """
     first_name = forms.CharField(
         widget=forms.TextInput(attrs={
             "class": "form-floating form-floating-custom mb-3 textinput form-control",
@@ -79,6 +84,7 @@ class UserRegistrationForm(forms.ModelForm):
     # (in any letter case), or one person could stop another from signing in. The messages are the
     # usual "already exists" ones and say nothing about which kind of account matched.
     def clean_username(self):
+        """Refuses a username equal, in any letter case, to an existing username or email."""
         username = self.cleaned_data.get("username") or ""
         if DefaultAuthUserExtend.objects.filter(
             Q(username__iexact=username) | Q(email__iexact=username)
@@ -87,12 +93,14 @@ class UserRegistrationForm(forms.ModelForm):
         return username
 
     def clean_email(self):
+        """Trims and lower-cases the email; refuses it if it equals an existing email or username."""
         email = (self.cleaned_data.get("email") or "").strip().lower()
         if DefaultAuthUserExtend.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
             raise forms.ValidationError("This email is already registered.")
         return email
 
     def clean(self):
+        """Runs the configured password checks and checks that both typed passwords match."""
         cleaned_data = super().clean()
         password = cleaned_data.get("password")
         password_confirm = cleaned_data.get("password_confirm")
@@ -115,6 +123,7 @@ class UserRegistrationForm(forms.ModelForm):
 
 
 class UserLoginForm(forms.Form):
+    """Sign-in page fields: a username or email, and a password."""
     username = forms.CharField(
         widget=forms.TextInput(attrs={
             "class": "form-floating form-floating-custom mb-3 textinput form-control",

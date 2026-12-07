@@ -1,4 +1,5 @@
 # aegis/management/commands/initial_setup.py
+"""Management command initial_setup: prepares the database, static files, services and admin accounts."""
 
 import os
 
@@ -24,6 +25,7 @@ ROLES = {"viewer": ["view"], "moderator": ["view", "add", "edit"], "admin": ["vi
 
 
 class Command(BaseCommand):
+    """Prepares a GateKeeper installation: database, cache tables, static files, services and accounts."""
     help = "Initial setup command"
 
     def check_migration_applied(self):
@@ -38,6 +40,7 @@ class Command(BaseCommand):
             return False
 
     def check_pending_migrations(self):
+        """True if a latest (leaf) migration is not applied yet; only the first database is checked."""
         for db_connection in connections.all():
             executor = MigrationExecutor(db_connection)
             targets = executor.loader.graph.leaf_nodes()
@@ -66,6 +69,11 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f'Services: {len(SERVICES)} ({created} created), actions and roles in place.'))
 
     def handle(self, *args, **options):
+        """
+        Migrates if needed, creates the cache tables, collects static files and seeds the services.
+        Then creates the superuser (SUPERUSER_*) and, if configured, the service account
+        (SERVICE_ACCOUNT_*) when they do not exist.
+        """
         self.stdout.write(self.style.SUCCESS('Checking for migration changes...'))
 
         # Check if migrations are already applied

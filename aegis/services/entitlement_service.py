@@ -1,3 +1,5 @@
+"""Builds each account's per-service entitlements: roles, actions and farm/parcel scopes."""
+
 from collections import defaultdict
 
 from django.conf import settings

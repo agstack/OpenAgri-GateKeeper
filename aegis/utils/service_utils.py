@@ -1,3 +1,5 @@
+"""Helpers for registered services: matching a request path to an endpoint, and health checks."""
+
 import re
 import requests
 import logging

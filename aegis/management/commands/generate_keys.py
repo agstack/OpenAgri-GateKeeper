@@ -1,3 +1,5 @@
+"""Management command generate_keys: generates an elliptic-curve key pair in the project's keys folder."""
+
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -5,9 +7,14 @@ from cryptography.hazmat.primitives import serialization
 
 
 class Command(BaseCommand):
+    """Generates a SECP256R1 key pair as PEM files in the keys folder at the project root."""
     help = "Generate ECC key pair and save them in the 'keys' folder at the project root."
 
     def handle(self, *args, **kwargs):
+        """
+        Writes keys/private_key.pem (unencrypted) and keys/public_key.pem, and notes it in
+        key_generation.log. Does nothing if both files already exist.
+        """
         # Use BASE_DIR from Django settings to locate the project root
         keys_folder = settings.BASE_DIR / "keys"
         private_key_path = keys_folder / "private_key.pem"

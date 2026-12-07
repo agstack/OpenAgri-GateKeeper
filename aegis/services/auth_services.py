@@ -1,4 +1,5 @@
 # services/auth_service.py
+"""Account registration: each new account gets its own temporary tenant (SIP)."""
 
 import secrets
 

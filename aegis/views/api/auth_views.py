@@ -1,4 +1,5 @@
 # aegis/views/api/auth_views.py
+"""Sign-in, token, registration and account-rights API views (/api/login/, /api/me/ and others)."""
 
 import logging
 
@@ -48,6 +49,10 @@ def _not_a_json_object(request):
 
 @method_decorator(never_cache, name='dispatch')
 class LoginAPIView(TokenObtainPairView):
+    """
+    POST /api/login/: signs in with username or e-mail and password and returns JWT access and refresh
+    tokens. Open to anyone, with a rate limit per client address and a lockout after repeated failures.
+    """
     serializer_class = CustomTokenObtainPairSerializer
     # Sign-in requests per client address (GATEKEEPER_LOGIN_RATE), counted apart from other requests
     # so session renewals can't use them up. Wrong passwords are limited by the lockout below.
@@ -55,6 +60,10 @@ class LoginAPIView(TokenObtainPairView):
     throttle_scope = "login"
 
     def post(self, request, *args, **kwargs):
+        """
+        Answers 429 with Retry-After while the sign-in is locked out, otherwise issues the tokens.
+        Counts failed attempts towards the lockout and clears them after a successful sign-in.
+        """
         refused = _not_a_json_object(request)
         if refused is not None:
             return refused
@@ -98,6 +107,10 @@ class TokenRefreshAPIView(TokenRefreshView):
 
 @method_decorator(never_cache, name='dispatch')
 class RegisterAPIView(APIView):
+    """
+    POST /api/register/: creates an account with its own temporary tenant (SIP).
+    Open to anyone while GATEKEEPER_ALLOW_REGISTRATION is on, with a rate limit per client address.
+    """
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     # New accounts per client address (GATEKEEPER_REGISTRATION_RATE, default 10/hour).
@@ -105,6 +118,11 @@ class RegisterAPIView(APIView):
     throttle_scope = "register"
 
     def post(self, request):
+        """
+        Registers the account and answers 201 with its id, tenant code and the sample farm result.
+        Accepts the dashboard's field names (firstName, lastName, confirm_password); without a password
+        confirmation the password is used. Answers 403 when registration is closed, 400 on invalid data.
+        """
         if not settings.GATEKEEPER_ALLOW_REGISTRATION:
             return Response(
                 {"success": False, "errors": {"__all__": [REGISTRATION_CLOSED_MESSAGE]}},
@@ -161,9 +179,14 @@ class RegisterAPIView(APIView):
 
 @method_decorator(never_cache, name='dispatch')
 class LogoutAPIView(APIView):
+    """POST /api/logout/: signs out by blacklisting the caller's tokens; open to anyone."""
     permission_classes = [AllowAny]
 
     def post(self, request):
+        """
+        Blacklists the bearer access token, if valid, and the refresh token given as ``refresh`` (required).
+        Recording the refresh token's jti also rejects every access token issued from it.
+        """
         auth = request.headers.get("Authorization", "")
 
         if auth.startswith("Bearer "):
@@ -211,10 +234,15 @@ class LogoutAPIView(APIView):
 
 
 class TokenValidationAPIView(APIView):
+    """POST /api/validate_token/: says whether an access or refresh token is valid; open to anyone."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
     def post(self, request):
+        """
+        Checks ``token`` as the ``token_type`` given (access by default) and answers 200 with the seconds
+        left, or 400 when it is missing, invalid or expired.
+        """
         refused = _not_a_json_object(request)
         if refused is not None:
             return refused
@@ -268,6 +296,7 @@ class MeAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Returns the account, its tenant and flags, its rights on installed services and the operator notice."""
         u = request.user
 
         # Basic identity payload
@@ -305,6 +334,7 @@ class FarmCalendarScopeAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Returns the caller's Farm Calendar roles, actions, assignments and farm/parcel scopes with counts."""
         services_payload = resolve_service_entitlements_for_user(request.user)
         fc_payload = next((s for s in services_payload if is_farmcalendar(s.get("code"), s.get("name"))), None)
 
@@ -356,6 +386,10 @@ class FarmCalendarCatalogAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """
+        Lists the active cached farms and parcels. An account with a tenant sees only that tenant's,
+        unless it is a platform admin.
+        """
         tenant_filter = {}
         if not getattr(request.user, "is_superuser", False) and getattr(request.user, "tenant_id", None):
             tenant_filter["tenant_id"] = request.user.tenant_id

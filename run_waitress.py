@@ -1,3 +1,5 @@
+"""Starts GateKeeper under the Waitress server on APP_HOST:APP_PORT (default 0.0.0.0:8001)."""
+
 import logging
 import warnings
 import os

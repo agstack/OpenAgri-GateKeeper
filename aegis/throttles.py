@@ -173,6 +173,7 @@ def account_sign_in_paused(request, identifier, account):
 
 
 def register_login_failure(request, identifier=""):
+    """Counts one failed sign-in under the name, the client address and the account it signs in to."""
     for key in _keys(request, identifier).values():
         _bump(key)
     for key in _account_keys(request, identifier).values():
@@ -225,6 +226,7 @@ class TokenRefreshAccountThrottle(SimpleRateThrottle):
     scope = "token_refresh"
 
     def get_cache_key(self, request, view):
+        """Keyed on the account id in a genuine refresh token, else None (not counted here)."""
         user_id = refresh_token_user_id(request)
         if user_id is None:
             return None  # Not a genuine token: TokenRefreshInvalidThrottle counts it.
@@ -237,6 +239,7 @@ class TokenRefreshInvalidThrottle(SimpleRateThrottle):
     scope = "token_refresh_invalid"
 
     def get_cache_key(self, request, view):
+        """Keyed on the client address when the refresh token is not genuine, else None."""
         if refresh_token_user_id(request) is not None:
             return None
         return self.cache_format % {"scope": self.scope, "ident": get_client_ip(request)}

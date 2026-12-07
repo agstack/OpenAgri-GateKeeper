@@ -1,4 +1,5 @@
 # aegis/serializers.py
+"""Serializer for API sign-in, which issues the JWT access and refresh tokens."""
 
 from typing import cast, TYPE_CHECKING
 
@@ -29,12 +30,15 @@ class _TextField(serializers.CharField):
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """API sign-in with a username or email and a password; returns a new access and refresh token."""
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields[self.username_field] = _TextField(write_only=True)
 
     @classmethod
     def get_token(cls, user):
+        """The refresh token, with the username, names, uuid and the user's service access added."""
         user = cast("DefaultAuthUserExtend", user)
 
         token = super().get_token(user)
@@ -46,6 +50,10 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        """
+        Checks the name and password; any failure, a paused account included, gets the same refusal.
+        Returns success and a new token pair; the access token carries its refresh token's JTI (rjti).
+        """
         # Can be either the username or the email.
         login_identifier = attrs.get(self.username_field) or ""
         account = find_sign_in_account(login_identifier, sign_in_accounts())

@@ -1,4 +1,5 @@
 # utils/validators.py
+"""Checks for email addresses, usernames and passwords."""
 
 import re
 
@@ -10,12 +11,14 @@ ALLOWED_NAME_REGEX = r"^[a-zA-Z0-9\-_.,()\[\]{}@#&]*$"
 
 
 def validate_email(email: str) -> str:
+    """Raises ValidationError unless the address looks like name@domain.tld; else returns it."""
     email_regex = r"(^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$)"
     if not re.match(email_regex, email):
         raise ValidationError("Invalid email format")
     return email
 
 def validate_username(username: str) -> str:
+    """Raises ValidationError if the username is under three characters long; else returns it."""
     if len(username) < 3:
         raise ValidationError("Username must be at least 3 characters long")
     return username

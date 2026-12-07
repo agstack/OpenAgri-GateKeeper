@@ -1,3 +1,5 @@
+"""Middleware that adds a missing trailing slash to request paths by redirecting."""
+
 from django.shortcuts import redirect
 from django.utils.deprecation import MiddlewareMixin
 
@@ -8,6 +10,11 @@ EXACT_PATHS = {'/healthz'}
 
 
 class ForceAppendSlashMiddleware(MiddlewareMixin):
+    """
+    Redirects (301) a path without a trailing slash to the same path with one; the query string
+    is not kept. Static and media files, paths whose last segment contains a dot and EXACT_PATHS
+    are left as they are.
+    """
     def process_request(self, request):
         """
         Redirect requests without a trailing slash to the same URL with a trailing slash.

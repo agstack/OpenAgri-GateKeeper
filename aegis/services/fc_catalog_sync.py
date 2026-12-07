@@ -1,4 +1,5 @@
 # aegis/services/fc_catalog_sync.py
+"""Keeps GateKeeper's copy of Farm Calendar's farms and parcels (FarmCalendarResourceCache) up to date."""
 
 import logging
 import os
@@ -289,10 +290,12 @@ def sync_farmcalendar_catalog(timeout=10):
 
 
 def get_fc_catalog_last_synced_at():
+    """Latest synced_at over all cache rows, whatever their status; None if the cache is empty."""
     return FarmCalendarResourceCache.objects.aggregate(last_synced_at=Max("synced_at"))["last_synced_at"]
 
 
 def is_fc_catalog_stale(ttl_seconds=FC_CATALOG_DEFAULT_TTL_SECONDS):
+    """True if the cache was never synced or its latest sync is older than ttl_seconds."""
     last_synced_at = get_fc_catalog_last_synced_at()
     if last_synced_at is None:
         return True
@@ -301,6 +304,10 @@ def is_fc_catalog_stale(ttl_seconds=FC_CATALOG_DEFAULT_TTL_SECONDS):
 
 
 def ensure_farmcalendar_catalog_fresh(ttl_seconds=FC_CATALOG_DEFAULT_TTL_SECONDS, timeout=10):
+    """
+    Syncs the catalogue if it is stale, holding a cache lock so only one sync runs at a time.
+    Returns whether it synced or why it skipped ("fresh" or "locked"), and the sync result.
+    """
     if not is_fc_catalog_stale(ttl_seconds=ttl_seconds):
         return {
             "synced": False,

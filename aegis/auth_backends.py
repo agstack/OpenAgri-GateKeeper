@@ -1,3 +1,5 @@
+"""Sign-in by username or email: finding the account, checking the password and the Django backend."""
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
 from django.db.models import Q
@@ -71,6 +73,7 @@ class EmailOrUsernameModelBackend(ModelBackend):
     """
 
     def authenticate(self, request, username=None, password=None, **kwargs):
+        """The user signed in by username or email and password, or None if that fails."""
         UserModel = get_user_model()
         identifier = username if username is not None else kwargs.get(UserModel.USERNAME_FIELD)
         if identifier is None or password is None:

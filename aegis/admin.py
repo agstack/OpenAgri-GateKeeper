@@ -1,4 +1,9 @@
 # aegis/admin.py
+"""
+Django admin pages for GateKeeper: tenants, users, services, roles, grants and cached farms.
+Some pages are for platform admins only; on the others tenant admins see only their tenant's rows.
+Most pages replace Django's bulk delete with a soft delete action; some are hidden from the menu.
+"""
 
 from django import forms
 from django.contrib import admin, messages
@@ -22,6 +27,7 @@ from .services.farmcalendar import fc_service_queryset, is_farmcalendar
 
 
 class HiddenGroupAdmin(admin.ModelAdmin):
+    """Django auth groups, hidden from the admin menu; its search fields serve group autocompletes."""
     search_fields = ("name",)
     ordering = ("name",)
 
@@ -38,6 +44,7 @@ admin.site.register(Group, HiddenGroupAdmin)
 
 
 class GKAdminAuthenticationForm(AdminAuthenticationForm):
+    """Admin login form that labels the username field "Username or Email"."""
     username = forms.CharField(
         label="Username or Email",
         widget=forms.TextInput(attrs={"autofocus": True}),
@@ -50,6 +57,7 @@ class TenantCodeListFilter(admin.RelatedFieldListFilter):
     """
 
     def field_choices(self, field, request, model_admin):
+        """List every tenant, soft-deleted ones included, as (id, code) in admin ordering or by code."""
         remote_model = field.remote_field.model
         ordering = self.field_admin_ordering(field, request, model_admin) or ("code",)
         return [
@@ -59,6 +67,11 @@ class TenantCodeListFilter(admin.RelatedFieldListFilter):
 
 
 class ServiceScopeAssignmentAdminForm(forms.ModelForm):
+    """
+    Grant form: a user, then a preset role (RBAC) or direct actions (OBAC), and for Farm Calendar
+    farms or parcels. The hidden user, role, actions and scope_id fields are set in clean().
+    Roles are Farm Calendar ones; tenant admins get only their tenant's roles, users, farms and parcels.
+    """
     PERMISSION_ACTION_CHOICES = (
         ("view", "view"),
         ("add", "add"),
@@ -187,6 +200,11 @@ class ServiceScopeAssignmentAdminForm(forms.ModelForm):
                     self.fields["scope_parcels"].initial = [existing]
 
     def clean(self):
+        """
+        Require a user of the chosen tenant and exactly one of a role or direct actions; fill role and
+        actions from that choice. Farm Calendar grants need at least one farm or parcel, which are
+        passed on to save_model(); other services get no scope.
+        """
         cleaned_data = super().clean()
         subject_user = cleaned_data.get("subject_user")
         scope_type = cleaned_data.get("scope_type")
@@ -292,6 +310,7 @@ class ActivateDeactivateActions(admin.ModelAdmin):
     """Bulk activate/deactivate by setting status=1/0."""
     @admin.action(description="Mark selected as Active")
     def mark_active(self, request, queryset):
+        """Set status 1 (active) and clear deleted_at; soft-deleted rows become active too."""
         updated = queryset.update(status=1, deleted_at=None)
         self.message_user(request, f"{updated} record(s) marked Active.", level=messages.SUCCESS)
 
@@ -305,11 +324,13 @@ class SoftDeleteActions(admin.ModelAdmin):
     """Soft delete / restore using BaseModel fields."""
     @admin.action(description="Soft delete selected")
     def soft_delete_selected(self, request, queryset):
+        """Set status 2 and deleted_at on selected rows not already deleted; no row is removed."""
         updated = queryset.exclude(status=2).update(status=2, deleted_at=timezone.now())
         self.message_user(request, f"{updated} record(s) soft-deleted.", level=messages.WARNING)
 
     @admin.action(description="Restore selected (set Active)")
     def restore_selected(self, request, queryset):
+        """Set status 1 and clear deleted_at; other fields, such as released identifiers, are unchanged."""
         updated = queryset.update(status=1, deleted_at=None)
         self.message_user(request, f"{updated} record(s) restored.", level=messages.SUCCESS)
 
@@ -332,6 +353,7 @@ class ReleasingSoftDeleteActions(SoftDeleteActions):
 
     @admin.action(description="Soft delete selected")
     def soft_delete_selected(self, request, queryset):
+        """Call soft_delete() on each selected row that is not already deleted, one row at a time."""
         updated = 0
         for obj in queryset.exclude(status=2):
             obj.soft_delete()
@@ -351,6 +373,7 @@ class HideDeletedByDefaultMixin:
     deleted_status_value = "2"
 
     def get_queryset(self, request):
+        """Leave out status 2 rows unless the request filters on a status (0, 1 or 2)."""
         qs = super().get_queryset(request)
         if request.GET.get("status__exact") in {"0", "1", "2"}:
             return qs
@@ -366,6 +389,10 @@ class CSVExportMixin:
 
     @admin.action(description="Export selected to CSV")
     def export_as_csv(self, request, queryset):
+        """
+        Return the selected rows as a CSV download, one column per EXPORT_FIELDS entry.
+        Dotted paths follow related objects and callables are called; missing values give empty cells.
+        """
         import csv
         from django.http import HttpResponse
 
@@ -392,6 +419,7 @@ class CSVExportMixin:
 
 
 class SuperuserOnlyAdminMixin:
+    """Only active platform admins see this page in the menu or may view, add, change or delete rows."""
     def has_module_permission(self, request):
         return bool(request.user and request.user.is_active and request.user.is_superuser)
 
@@ -409,6 +437,7 @@ class SuperuserOnlyAdminMixin:
 
 
 class HiddenAdminMixin:
+    """Hides a page from the admin index and menu for everyone; view and edit rights are not changed."""
     def get_model_perms(self, request):
         return {}
 
@@ -417,6 +446,11 @@ class HiddenAdminMixin:
 
 
 class TenantScopedAdminMixin:
+    """
+    Opens a page to platform admins and tenant admins. Tenant admins see and change only rows of
+    their own tenant (found through tenant_field_name), and rows they save go into their tenant.
+    Other users get no rows.
+    """
     tenant_field_name = "tenant"
 
     @staticmethod
@@ -453,6 +487,7 @@ class TenantScopedAdminMixin:
         return queryset
 
     def get_queryset(self, request):
+        """Platform admins get all rows, tenant admins their own tenant's rows, everyone else none."""
         qs = super().get_queryset(request)
         if request.user.is_superuser:
             return qs
@@ -461,9 +496,11 @@ class TenantScopedAdminMixin:
         return qs.none()
 
     def has_module_permission(self, request):
+        """Show the page in the menu to active platform admins and tenant admins."""
         return bool(request.user and request.user.is_active and (request.user.is_superuser or self._is_tenant_admin(request)))
 
     def has_view_permission(self, request, obj=None):
+        """Platform admins may view any row; tenant admins only rows of their own tenant."""
         if request.user.is_superuser:
             return True
         if not self._is_tenant_admin(request):
@@ -476,12 +513,15 @@ class TenantScopedAdminMixin:
         return bool(request.user and request.user.is_active and (request.user.is_superuser or self._is_tenant_admin(request)))
 
     def has_change_permission(self, request, obj=None):
+        """Same rule as viewing: tenant admins may change only their own tenant's rows."""
         return self.has_view_permission(request, obj=obj)
 
     def has_delete_permission(self, request, obj=None):
+        """Same rule as viewing: tenant admins may delete only their own tenant's rows."""
         return self.has_view_permission(request, obj=obj)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """For non-platform admins, narrow a passed-in choice queryset to their tenant and its rows."""
         queryset = kwargs.get("queryset")
         filtered = self._filter_foreignkey_queryset(request, db_field, queryset)
         if filtered is not None:
@@ -489,6 +529,7 @@ class TenantScopedAdminMixin:
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):
+        """For anyone but a platform admin, set the row's tenant to their own tenant before saving."""
         if not request.user.is_superuser:
             setattr(obj, self.tenant_field_name, request.user.tenant)
         super().save_model(request, obj, form, change)
@@ -496,6 +537,10 @@ class TenantScopedAdminMixin:
 
 @admin.register(Tenant)
 class TenantAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, ReleasingSoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    Tenants (organisations). Only platform admins see this page. Soft delete renames the code, slug
+    and name so they can be used again; deleted tenants are hidden unless filtered by status.
+    """
     list_display = ("code", "slug", "name", "status_badge", "updated_at")
     list_filter = ("status", "updated_at", "created_at")
     search_fields = ("code", "slug", "name")
@@ -566,6 +611,10 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
                      "date_joined", "last_login", "created_at", "updated_at", "deleted_at")
 
     def get_fieldsets(self, request, obj=None):
+        """
+        Drop groups and user permissions, and is_superuser for non-platform admins. On the edit form
+        add tenant, is_tenant_admin and is_read_only to Permissions; add a Lifecycle section if missing.
+        """
         base = super().get_fieldsets(request, obj)
         cleaned = []
         has_lifecycle = False
@@ -603,6 +652,7 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
         return self.bool_badge(bool(getattr(obj, "is_superuser", False)), true_label="Yes", false_label="No")
 
     def get_readonly_fields(self, request, obj=None):
+        """Timestamps are always read-only; email, username and user permissions too on one's own account."""
         base = super().get_readonly_fields(request, obj)
         ro = set(base) | {"deleted_at", "created_at", "updated_at"}
         if obj is not None and obj == request.user:
@@ -610,6 +660,10 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
         return tuple(sorted(ro))
 
     def get_form(self, request, obj=None, change=False, **kwargs):
+        """
+        Require email and remove the related links beside tenant. Platform admins pick any active tenant;
+        tenant admins get their own tenant fixed and cannot change is_staff or is_superuser.
+        """
         form = super().get_form(request, obj, change=change, **kwargs)
         self._disable_related_widget_controls(form, "tenant")
         if "email" in form.base_fields:
@@ -629,6 +683,7 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
         return form
 
     def save_model(self, request, obj, form, change):
+        """Strip and require the email; tenant admins save users into their tenant, never as superusers."""
         obj.email = (obj.email or "").strip()
         if not obj.email:
             raise forms.ValidationError("Email is required.")
@@ -641,10 +696,12 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
 
     # Show all (including deleted); default manager already does that
     def get_queryset(self, request):
+        """Add select_related(); the mixins still apply the tenant filter and hide deleted rows by default."""
         qs = super().get_queryset(request)
         return qs.select_related()
 
     def has_delete_permission(self, request, obj=None):
+        """Non-platform admins cannot delete their own account; otherwise the tenant rule applies."""
         if obj is not None and obj == request.user and not request.user.is_superuser:
             return False
         return super().has_delete_permission(request, obj=obj)
@@ -652,6 +709,7 @@ class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, 
 
 @admin.register(ServiceMaster)
 class ServiceMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, ReleasingSoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """Services known to GateKeeper. Only platform admins see it; soft delete releases code and name."""
     list_display = ("service_code", "service_name", "status_badge", "updated_at")
     list_display_links = ("service_code", "service_name")
     list_filter  = ("status", "updated_at", "created_at")
@@ -671,6 +729,7 @@ class ServiceMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDel
 
 @admin.register(PermissionMaster)
 class PermissionMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """Actions (view, add, edit, delete) per service. Only platform admins see this page."""
     list_display = ("id", "service_code", "action", "status_badge", "updated_at")
     list_filter = ("action", "is_virtual", "status", "updated_at", "created_at")
     search_fields = ("service__service_code", "service__service_name", "action")
@@ -698,6 +757,10 @@ class PermissionMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, Hide
 
 @admin.register(CustomPermissions)
 class CustomPermissionsAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    Per-user custom permissions, limited to the tenant of each row's user. The model is unregistered
+    at the end of this module, so this page is not available.
+    """
     tenant_field_name = "user__tenant"
     list_display = ("id", "user_email", "permission_display", "status_badge", "updated_at")
     list_filter = ("status", "updated_at", "created_at")
@@ -730,6 +793,7 @@ class CustomPermissionsAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, Hide
         return qs.select_related("user", "permission_name", "permission_name__service")
 
     def has_view_permission(self, request, obj=None):
+        """Platform admins may view any row; tenant admins only rows whose user is in their tenant."""
         if request.user.is_superuser:
             return True
         if not self._is_tenant_admin(request):
@@ -739,6 +803,7 @@ class CustomPermissionsAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, Hide
         return getattr(obj.user, "tenant_id", None) == request.user.tenant_id
 
     def save_model(self, request, obj, form, change):
+        """Refuse to save for a user outside the tenant admin's tenant; platform admins are not limited."""
         if not request.user.is_superuser and getattr(obj.user, "tenant_id", None) != request.user.tenant_id:
             raise forms.ValidationError("You can only manage custom permissions for users in your tenant.")
         super().save_model(request, obj, form, change)
@@ -746,6 +811,7 @@ class CustomPermissionsAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, Hide
 
 @admin.register(GroupCustomPermissions)
 class GroupCustomPermissionsAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """Permissions of Django groups. Hidden from the menu; only platform admins may view or edit them."""
     list_display = ("group_name", "permission_count", "status_badge", "updated_at")
     list_display_links = ("group_name",)
     list_filter = ("status", "updated_at", "created_at")
@@ -777,6 +843,10 @@ class GroupCustomPermissionsAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, Super
 
 @admin.register(RegisteredService)
 class RegisteredServiceAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    Endpoints that services registered; the proxy at /api/proxy/<service>/<path> forwards to them.
+    Only platform admins see this page. Django's bulk delete (a hard delete) is still offered here.
+    """
     list_display = ("service_name", "endpoint", "base_url", "status_badge", "updated_at")
     list_display_links = ("service_name",)
     search_fields = ("service_name", "endpoint", "base_url", "service_url", "params", "comments")
@@ -792,6 +862,7 @@ class RegisteredServiceAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin,
 
 # Hidden from admin navigation on purpose. Keep model and runtime logic intact.
 class BlacklistedRefreshAdmin(CSVExportMixin, admin.ModelAdmin):
+    """List of blacklisted refresh tokens. Never registered, so no admin page uses it."""
     list_display = ("rjti", "expires_at", "blacklisted_at", "expired_badge", "status_badge")
     # Note: BlacklistedRefresh inherits BaseModel → has status/deleted_at; keep it simple here.
     list_filter = ("expires_at", "blacklisted_at", "status")
@@ -815,6 +886,7 @@ class BlacklistedRefreshAdmin(CSVExportMixin, admin.ModelAdmin):
 
 # Hidden from admin navigation on purpose. Keep model and runtime logic intact.
 class BlacklistedAccessAdmin(CSVExportMixin, admin.ModelAdmin):
+    """List of blacklisted access tokens. Never registered, so no admin page uses it."""
     list_display = ("jti", "expires_at", "blacklisted_at", "expired_badge", "status_badge")
     list_filter = ("expires_at", "blacklisted_at", "status")
     search_fields = ("jti",)
@@ -836,6 +908,7 @@ class BlacklistedAccessAdmin(CSVExportMixin, admin.ModelAdmin):
 
 @admin.register(GroupServiceAccess)
 class GroupServiceAccessAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """Group access to services. Hidden from the menu; tenant admins see only their own tenant's rows."""
     list_display = ("tenant_display", "group_name", "service_code", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "updated_at", "created_at", "group")
     search_fields = ("group__name", "service__service_code", "service__service_name")
@@ -867,6 +940,10 @@ class GroupServiceAccessAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, TenantSco
 
 @admin.register(ServiceRole)
 class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    Preset roles: named sets of actions on a service. Platform admins see all roles; tenant admins
+    see and edit only their own tenant's roles. Forms offer only Farm Calendar services and actions.
+    """
     list_display = ("tenant_display", "role_name", "role_code", "service_code", "permission_list", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "service", "updated_at", "created_at")
     search_fields = ("role_name", "role_code", "tenant__code", "tenant__name", "service__service_code", "service__service_name", "description")
@@ -895,6 +972,7 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
         return ", ".join(obj.permissions.filter(status=1).order_by("action").values_list("action", flat=True))
 
     def get_queryset(self, request):
+        """Platform admins see every role; tenant admins only their own tenant's; others none."""
         qs = super().get_queryset(request).select_related("tenant", "service").prefetch_related("permissions")
         if request.user.is_superuser:
             return qs
@@ -903,6 +981,10 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
         return qs.none()
 
     def get_form(self, request, obj=None, change=False, **kwargs):
+        """
+        Remove the related links beside tenant and fix a tenant admin's tenant to their own.
+        Service and permission choices are limited to active Farm Calendar services and actions.
+        """
         form = super().get_form(request, obj, change=change, **kwargs)
         self._disable_related_widget_controls(form, "tenant")
         if not request.user.is_superuser and "tenant" in form.base_fields:
@@ -921,11 +1003,13 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
         return form
 
     def get_autocomplete_fields(self, request):
+        """Return autocomplete_fields (empty here) for platform admins and no autocomplete for others."""
         if request.user.is_superuser:
             return self.autocomplete_fields
         return ()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Limit tenant to a tenant admin's own tenant and service to active Farm Calendar services."""
         queryset = kwargs.get("queryset")
         if not request.user.is_superuser and db_field.name == "tenant":
             kwargs["queryset"] = Tenant.objects.filter(id=request.user.tenant_id)
@@ -938,6 +1022,7 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def formfield_for_manytomany(self, db_field, request, **kwargs):
+        """Limit the permissions choice to active actions of active Farm Calendar services."""
         if db_field.name == "permissions":
             kwargs["queryset"] = PermissionMaster.objects.filter(
                 status=1,
@@ -954,6 +1039,7 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
         return bool(request.user and request.user.is_active and (request.user.is_superuser or getattr(request.user, "is_tenant_admin", False)))
 
     def has_view_permission(self, request, obj=None):
+        """Platform admins may view any role; active tenant admins only roles of their own tenant."""
         if request.user.is_superuser:
             return True
         if not (request.user.is_active and getattr(request.user, "is_tenant_admin", False) and getattr(request.user, "tenant_id", None)):
@@ -974,6 +1060,11 @@ class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDelete
 
 @admin.register(ServiceScopeAssignment)
 class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    Grants: a user's role or direct actions on a service, for Farm Calendar per farm or parcel.
+    Tenant admins see and grant only within their own tenant. Picking several farms or parcels
+    on a new grant creates one row for each.
+    """
     form = ServiceScopeAssignmentAdminForm
     list_display = ("tenant_display", "subject_display", "service_code", "role_display", "scope_type", "scope_display", "actions_display", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "service", "scope_type", "role_ref", "updated_at", "created_at")
@@ -1084,6 +1175,7 @@ class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin,
         return qs.select_related("service", "user", "role_ref")
 
     def get_form(self, request, obj=None, change=False, **kwargs):
+        """Pass the request to the form, which limits its choices; a tenant admin's tenant is fixed."""
         defaults = {"form": self.form}
         defaults.update(kwargs)
         form_class = super().get_form(request, obj, change=change, **defaults)
@@ -1106,11 +1198,13 @@ class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin,
         return form
 
     def get_autocomplete_fields(self, request):
+        """Return autocomplete_fields (empty here) for platform admins and no autocomplete for others."""
         if request.user.is_superuser:
             return self.autocomplete_fields
         return ()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Limit the service choice to active Farm Calendar services."""
         if db_field.name == "service":
             kwargs["queryset"] = fc_service_queryset(
                 ServiceMaster.objects.filter(status=1)
@@ -1118,6 +1212,10 @@ class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin,
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):
+        """
+        Tenant admins save into their own tenant and only for users of it. A new grant with several
+        farms or parcels is saved as one row per farm or parcel, all with the same user and actions.
+        """
         if not request.user.is_superuser:
             obj.tenant = request.user.tenant
             if obj.user_id and getattr(obj.user, "tenant_id", None) != request.user.tenant_id:
@@ -1160,6 +1258,10 @@ class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin,
 
 @admin.register(FarmCalendarResourceCache)
 class FarmCalendarResourceCacheAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+    """
+    GateKeeper's copy of Farm Calendar farms and parcels; opening the list refreshes a stale copy.
+    Rows cannot be added, deleted or saved through forms; tenant admins see only their tenant's rows.
+    """
     list_display = ("tenant_display", "resource_type", "resource_display", "parent_farm_display", "status_badge", "synced_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "resource_type", "synced_at")
     search_fields = ("resource_id", "name", "farm_id")
@@ -1198,6 +1300,7 @@ class FarmCalendarResourceCacheAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMix
         return f"{farm_name or '-'} [{obj.farm_id}]"
 
     def changelist_view(self, request, extra_context=None):
+        """Refresh the copy from Farm Calendar first if over an hour old; show the counts or the error."""
         try:
             refresh = ensure_farmcalendar_catalog_fresh(ttl_seconds=3600, timeout=10)
             if refresh["synced"]:
@@ -1225,11 +1328,13 @@ class FarmCalendarResourceCacheAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMix
         return False
 
     def has_change_permission(self, request, obj=None):
+        """True only for GET, HEAD and OPTIONS requests, so rows can be opened but never saved."""
         return request.method in ("GET", "HEAD", "OPTIONS")
 
 
 # Hidden from admin navigation on purpose. Keep model and runtime logic intact.
 class RequestLogAdmin(CSVExportMixin, admin.ModelAdmin):
+    """Request log list with every field read-only. Never registered, so no admin page uses it."""
     list_display = ("timestamp", "user_display", "ip_address", "method", "path", "response_status")
     list_filter = ("method", "response_status", "timestamp")
     search_fields = ("user__email", "ip_address", "path", "user_agent", "query_string", "body")

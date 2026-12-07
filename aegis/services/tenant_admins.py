@@ -1,3 +1,5 @@
+"""Creating and updating tenant admin accounts, for the tenant admin management commands."""
+
 import csv
 from pathlib import Path
 
@@ -17,6 +19,11 @@ def create_or_update_tenant_admin(
     first_name: str = "",
     last_name: str = "",
 ):
+    """
+    Makes the account with this username or e-mail (or a new one) the tenant admin of an active tenant,
+    setting its details and password and removing superuser rights. Refuses an account of another
+    tenant. Returns (user, tenant, created); raises CommandError on missing values or an unknown tenant.
+    """
     tenant_code = (tenant_code or "").strip().lower()
     username = (username or "").strip()
     email = (email or "").strip().lower()
@@ -70,6 +77,7 @@ def create_or_update_tenant_admin(
 
 
 def load_tenant_admin_rows(csv_path: str):
+    """Reads the CSV rows as dicts; requires the tenant_code, username, email and password columns."""
     path = Path(csv_path)
     if not path.exists():
         raise CommandError(f"CSV file was not found: {path}")

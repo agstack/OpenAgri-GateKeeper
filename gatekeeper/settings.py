@@ -1,4 +1,5 @@
 # gatekeeper/settings.py
+"""Django settings for GateKeeper, read from environment variables (and a .env file, if present)."""
 
 import dj_database_url
 import json
@@ -165,6 +166,10 @@ if EXTRA_ALLOWED_HOSTS:
 ALLOWED_HOSTS = list(dict.fromkeys(ALLOWED_HOSTS))
 
 def generate_csrf_trusted_origins(base_domains):
+    """
+    CSRF trusted origins for the given domains: local hosts over http and https, and over http on ports
+    8001-8006; other domains over https, with their subdomains. Duplicates are dropped.
+    """
     origins = []
     dev_ports = ["8001", "8002", "8003", "8004", "8005", "8006"]
     for base in base_domains:

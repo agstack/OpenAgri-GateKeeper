@@ -1,7 +1,10 @@
+"""The home page view."""
+
 from django.views.generic import TemplateView
 
 
 class HomeView(TemplateView):
+    """Home page at '/': renders index.html."""
     template_name = "index.html"
     permission_menu = ''
 

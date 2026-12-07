@@ -1,3 +1,5 @@
+"""Creates a sample farm and parcel in Farm Calendar for a newly registered account."""
+
 import json
 import logging
 import math
@@ -26,6 +28,7 @@ PROFILE_PATH = Path(__file__).resolve().parent.parent / "data" / "temporary_farm
 
 @lru_cache(maxsize=1)
 def load_temporary_farm_profiles():
+    """Reads the sample farm profiles from PROFILE_PATH once; raises ValueError unless there are 100."""
     with PROFILE_PATH.open(encoding="utf-8") as profile_file:
         profiles = json.load(profile_file)
     if not isinstance(profiles, list) or len(profiles) != 100:
@@ -125,6 +128,10 @@ def _rectangle_wkt(latitude, longitude, area_hectares):
 
 
 def build_temporary_farm_payloads(user):
+    """
+    Picks a random profile and builds the Farm Calendar farm and parcel request bodies for the user.
+    Returns (profile, farm payload, parcel payload); the parcel's area is given in square metres.
+    """
     profile = secrets.choice(load_temporary_farm_profiles())
     suffix = user.tenant.code.removeprefix("sip-temp-")[-6:].upper()
     farm_name = f"{profile['farm_name']} {suffix}"

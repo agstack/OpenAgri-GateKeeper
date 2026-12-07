@@ -1,4 +1,5 @@
 # aegis/views/api/service_registry_views.py
+"""The service registry API (register, list and delete endpoints) and the proxy at /api/proxy/."""
 
 import logging
 import json
@@ -596,9 +597,15 @@ def _filter_fc_payload(data, allowed_farms: set[str], allowed_parcels: set[str],
 
 
 class RegisterServiceAPIView(APIView):
+    """POST /api/register_service/: registers a service endpoint for the proxy; platform admins only."""
     permission_classes = [IsPlatformSuperuser]
 
     def post(self, request):
+        """
+        Validates base_url (against the upstream allowlist), service_name, endpoint, methods and params.
+        An active or inactive row with the same base URL and endpoint is updated, its methods merged (200);
+        otherwise a new row is created (201).
+        """
         # Validate required fields
         required_fields = ["base_url", "service_name", "endpoint"]
         missing_fields = [field for field in required_fields if not request.data.get(field)]
@@ -750,9 +757,11 @@ class RegisterServiceAPIView(APIView):
 
 
 class ServiceDirectoryAPIView(APIView):
+    """GET /api/service_directory/: lists the active registered endpoints; platform admins only."""
     permission_classes = [IsPlatformSuperuser]
 
     def get(self, request):
+        """Lists active registered endpoints, optionally filtered by service_name, endpoint and method."""
         try:
             # Get query parameters for filtering
             service_name = request.query_params.get("service_name", "").strip() or None
@@ -792,9 +801,14 @@ class ServiceDirectoryAPIView(APIView):
 
 
 class DeleteServiceAPIView(APIView):
+    """DELETE /api/delete_service/: removes a registered endpoint or one method; platform admins only."""
     permission_classes = [IsPlatformSuperuser]
 
     def delete(self, request):
+        """
+        Finds the endpoint by the base_url, service_name and endpoint query parameters. With ``method``,
+        removes only that method; without it, soft-deletes the endpoint (status 2).
+        """
         base_url = request.query_params.get("base_url")
         service_name = request.query_params.get("service_name")
         endpoint = request.query_params.get("endpoint")
@@ -908,10 +922,15 @@ def select_matching_service(services, incoming_endpoint: str, method: str):
 
 
 class NewReverseProxyAPIView(APIView):
+    """
+    /api/proxy/<service>/<path>: forwards a request to the registered service and returns its answer.
+    Any signed-in account may call it; the caller's rights are checked before the request is forwarded.
+    """
     permission_classes = [IsAuthenticated]
     parser_classes = []
 
     def dispatch(self, request, *args, **kwargs):
+        """Adds a trailing slash to the proxied path, if missing, before the usual dispatch."""
         # Check if the path ends with a slash; if not, redirect to the normalized path
         path = kwargs.get('path', '')
         LOG.debug("[GK][dispatch] method=%s raw_path=%s", request.method, path)
@@ -936,6 +955,11 @@ class NewReverseProxyAPIView(APIView):
         return "***"
 
     def dispatch_request(self, request, path):
+        """
+        Matches the path to a registered endpoint and forwards the request. Refuses read-only writes,
+        actions missing from the entitlement and Farm Calendar writes outside the caller's scopes;
+        filters Farm Calendar GET answers to the farms and parcels the caller may view.
+        """
         LOG.debug("[GK][dispatch_request] method=%s path=%s", request.method, path)
         # -------- Correlation id, set first so every error handler below can log it --------
         corr_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
@@ -1354,18 +1378,23 @@ class NewReverseProxyAPIView(APIView):
             )
 
     def get(self, request, path):
+        """Forwards a GET request; see dispatch_request."""
         return self.dispatch_request(request, path)
 
     def post(self, request, path):
+        """Forwards a POST request; see dispatch_request."""
         return self.dispatch_request(request, path)
 
     def put(self, request, path):
+        """Forwards a PUT request; see dispatch_request."""
         return self.dispatch_request(request, path)
 
     def delete(self, request, path):
+        """Forwards a DELETE request; see dispatch_request."""
         return self.dispatch_request(request, path)
 
     def patch(self, request, path):
+        """Forwards a PATCH request; see dispatch_request."""
         return self.dispatch_request(request, path)
 
     def options(self, request, *args, **kwargs):

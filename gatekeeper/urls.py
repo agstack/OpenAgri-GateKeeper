@@ -1,4 +1,5 @@
 # gatekeeper/urls.py
+"""GateKeeper's URL routes: web pages, the sign-in and token API, the service registry and the proxy."""
 
 import logging
 
@@ -22,9 +23,11 @@ LOG = logging.getLogger(__name__)
 
 
 def robots_txt(request):
+    """Serves a robots.txt that asks all crawlers to stay away from every path."""
     return HttpResponse("User-agent: *\nDisallow: /", content_type="text/plain")
 
 def health_check(request):
+    """/healthz: answers 200 when the database responds, 500 otherwise (the error is only logged)."""
     try:
         # Check database connectivity
         with connection.cursor() as cursor:
@@ -37,6 +40,7 @@ def health_check(request):
 
 
 def admin_logout_redirect(request):
+    """Ends the session and redirects to the admin sign-in page."""
     logout(request)
     return HttpResponseRedirect("/admin/login/?next=/admin/")
 
