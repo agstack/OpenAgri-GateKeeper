@@ -9,6 +9,7 @@ Open issues and pull requests at `openagri-eu/OpenAgri-GateKeeper`, against `mai
 to the long-term copy at `agstack/OpenAgri-GateKeeper` through pull requests.
 
 Please report security problems privately as described in [SECURITY.md](SECURITY.md), never in a public issue.
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Setting up
 
