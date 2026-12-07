@@ -83,6 +83,10 @@ class RegisterServiceTests(RegistryTestCase):
                 self.assertIn("error", response.json())
         self.assertFalse(RegisteredService.objects.exists())
 
+    def test_a_body_that_is_not_an_object_is_refused(self):
+        response = self.admin.post(reverse("register_service"), [UPSTREAM, "pdm"], format="json")
+        self.assertEqual((response.status_code, response.json()), (400, {"error": "The request body must be a JSON object."}))
+
     def test_only_platform_admins_may_register(self):
         self.assertEqual(self.register(client=self.member).status_code, 403)
         self.assertEqual(self.register(client=APIClient()).status_code, 401)

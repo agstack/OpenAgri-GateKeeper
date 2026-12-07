@@ -31,6 +31,7 @@ from aegis.services.proxy_access import (
     ALLOWED_PROXY_METHODS, METHOD_ACTION_MAP, read_only_request_allowed, service_action_denial,
 )
 from aegis.services.upstream_security import UpstreamPolicyError, validate_allowed_upstream
+from aegis.views.api.auth_views import NOT_A_JSON_OBJECT_MESSAGE
 
 LOG = logging.getLogger(__name__)
 
@@ -94,6 +95,61 @@ def _normalize_registered_endpoint(value: str) -> str:
     return endpoint.strip("/") + "/"
 
 
+def _registration_from(data) -> tuple[Optional[dict], Optional[str]]:
+    """The values of a service registration, checked, or why it is refused (answered with 400).
+
+    Checks, in this order: base_url, service_name and endpoint given, as strings and not blank; methods a non-empty
+    list of proxy methods; params a string; base_url an allowed upstream; endpoint a safe relative path; and
+    service_name letters, digits and inner underscores, under 30 characters. Also builds the proxy service_url from
+    the params that look like key=value.
+    """
+    missing_fields = [field for field in ("base_url", "service_name", "endpoint") if not data.get(field)]
+    if missing_fields:
+        return None, f"Missing required fields: {', '.join(missing_fields)}"
+
+    raw_base_url, raw_service_name, raw_endpoint = data.get("base_url"), data.get("service_name"), data.get("endpoint")
+    if not all(isinstance(value, str) for value in (raw_base_url, raw_service_name, raw_endpoint)):
+        return None, "Base URL, service name, and endpoint must be strings."
+
+    service_name = raw_service_name.strip()
+    methods = data.get("methods", ["GET", "POST"])
+    params = data.get("params", "")
+    if not service_name or not raw_endpoint.strip():
+        return None, "Service name and endpoint are required."
+
+    if not isinstance(methods, list) or not methods or not all(isinstance(m, str) for m in methods):
+        return None, "Methods must be a non-empty list of strings."
+    methods = sorted({method.strip().upper() for method in methods if method.strip()})
+    invalid_methods = sorted(set(methods) - ALLOWED_PROXY_METHODS)
+    if not methods or invalid_methods:
+        return None, f"Unsupported proxy methods: {', '.join(invalid_methods) or 'none provided'}."
+
+    if not isinstance(params, str):
+        return None, "Params should be a string representing query parameters."
+
+    try:
+        base_url = validate_allowed_upstream(raw_base_url)
+    except UpstreamPolicyError as exc:
+        return None, str(exc)
+    try:
+        endpoint = _normalize_registered_endpoint(raw_endpoint)
+    except ValueError as exc:
+        return None, str(exc)
+
+    if not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9_]*[a-zA-Z0-9])?$", service_name) or len(service_name) >= 30:
+        return None, ("Service name must only contain alphanumeric characters and underscores. "
+                      "It cannot start or end with an underscore, and must be less than 30 characters long.")
+
+    query_string = ""
+    if params:
+        params = params.strip()  # Remove unnecessary leading/trailing spaces
+        key_value_pairs = [pair.strip() for pair in params.split('&') if '=' in pair]
+        query_string = f"?{'&'.join(key_value_pairs)}" if key_value_pairs else ""
+    service_url = f"http://127.0.0.1:8001/api/proxy/{service_name}/{endpoint}{query_string}"
+    return {"base_url": base_url, "service_name": service_name, "endpoint": endpoint, "methods": methods,
+            "params": params, "service_url": service_url}, None
+
+
 class RegisterServiceAPIView(APIView):
     """POST /api/register_service/: registers a service endpoint for the proxy; platform admins only."""
     permission_classes = [IsPlatformSuperuser]
@@ -104,89 +160,13 @@ class RegisterServiceAPIView(APIView):
         An active or inactive row with the same base URL and endpoint is updated, its methods merged (200); otherwise a
         new row is created (201).
         """
-        # Validate required fields
-        required_fields = ["base_url", "service_name", "endpoint"]
-        missing_fields = [field for field in required_fields if not request.data.get(field)]
-
-        if missing_fields:
-            return JsonResponse(
-                {"error": f"Missing required fields: {', '.join(missing_fields)}"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        raw_base_url = request.data.get("base_url")
-        raw_service_name = request.data.get("service_name")
-        raw_endpoint = request.data.get("endpoint")
-        if not all(isinstance(value, str) for value in (raw_base_url, raw_service_name, raw_endpoint)):
-            return JsonResponse(
-                {"error": "Base URL, service name, and endpoint must be strings."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        service_name = raw_service_name.strip()
-        methods = request.data.get("methods", ["GET", "POST"])
-        params = request.data.get("params", "")
-
-        if not service_name or not raw_endpoint.strip():
-            return JsonResponse(
-                {"error": "Service name and endpoint are required."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if not isinstance(methods, list) or not methods or not all(isinstance(m, str) for m in methods):
-            return JsonResponse(
-                {"error": "Methods must be a non-empty list of strings."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        methods = sorted({method.strip().upper() for method in methods if method.strip()})
-        invalid_methods = sorted(set(methods) - ALLOWED_PROXY_METHODS)
-        if not methods or invalid_methods:
-            return JsonResponse(
-                {"error": f"Unsupported proxy methods: {', '.join(invalid_methods) or 'none provided'}."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not isinstance(params, str):
-            return JsonResponse(
-                {"error": "Params should be a string representing query parameters."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        try:
-            base_url = validate_allowed_upstream(raw_base_url)
-        except UpstreamPolicyError as exc:
-            return JsonResponse(
-                {"error": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            endpoint = _normalize_registered_endpoint(raw_endpoint)
-        except ValueError as exc:
-            return JsonResponse(
-                {"error": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Validate service_name
-        if not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9_]*[a-zA-Z0-9])?$", service_name) or len(service_name) >= 30:
-            return JsonResponse(
-                {"error": "Service name must only contain alphanumeric characters and underscores. "
-                          "It cannot start or end with an underscore, and must be less than 30 characters long."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Construct service_url
-        if params:
-            params = params.strip()  # Remove unnecessary leading/trailing spaces
-            key_value_pairs = [pair.strip() for pair in params.split('&') if '=' in pair]  # Split and validate
-            query_string = f"?{'&'.join(key_value_pairs)}" if key_value_pairs else ""
-        else:
-            query_string = ""
-
-        # Final service_url
-        service_url = f"http://127.0.0.1:8001/api/proxy/{service_name}/{endpoint}{query_string}"
+        if not isinstance(request.data, dict):  # a JSON list, string, number or null
+            return JsonResponse({"error": NOT_A_JSON_OBJECT_MESSAGE}, status=status.HTTP_400_BAD_REQUEST)
+        registration, error = _registration_from(request.data)
+        if error:
+            return JsonResponse({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+        base_url, service_name, endpoint = registration["base_url"], registration["service_name"], registration["endpoint"]
+        methods, params, service_url = registration["methods"], registration["params"], registration["service_url"]
 
         try:
             # Check for existing services with the same base_url and endpoint

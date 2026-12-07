@@ -81,12 +81,7 @@ def _collect_scope_targets(item: object) -> tuple[set[str], set[str]]:
 
             for nested in value.values():
                 _visit(nested)
-            return
-
-        extracted = extract_uuidish(value)
-        if extracted:
-            # Standalone scalars are ambiguous, so ignore them unless wrapped in a typed dict.
-            return
+        # Anything else (a standalone id, a number, text) is ambiguous and ignored; only typed dicts count.
 
     _visit(item)
     return farm_ids, parcel_ids

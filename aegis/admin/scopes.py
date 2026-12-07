@@ -2,6 +2,8 @@
 Admin pages for grants (scope assignments of a service's actions on farms and parcels) and for the cached
 Farm Calendar farms and parcels.
 """
+import logging
+
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.widgets import FilteredSelectMultiple
@@ -16,6 +18,8 @@ from aegis.models import (
 )
 from aegis.services.fc_catalog_sync import ensure_farmcalendar_catalog_fresh
 from aegis.services.farmcalendar import fc_service_queryset, is_farmcalendar
+
+LOG = logging.getLogger(__name__)
 
 
 class ServiceScopeAssignmentAdminForm(forms.ModelForm):
@@ -520,10 +524,12 @@ class FarmCalendarResourceCacheAdmin(
                     f"deactivated_scope_assignments={result.get('deactivated_scope_assignments', 0)}",
                     level=messages.INFO,
                 )
-        except Exception as exc:
+        except Exception:
+            # The page still opens with the cached copy; the reason (which may name internal addresses) goes to the log.
+            LOG.warning("FarmCalendar catalog auto-refresh from the admin failed", exc_info=True)
             self.message_user(
                 request,
-                f"FarmCalendar catalog auto-refresh failed: {exc}",
+                "FarmCalendar catalog auto-refresh failed; the page shows the cached copy. The reason is in the GateKeeper log.",
                 level=messages.WARNING,
             )
         return super().changelist_view(request, extra_context=extra_context)

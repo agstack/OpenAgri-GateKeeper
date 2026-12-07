@@ -113,13 +113,6 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
 
     Email addresses are unique. Platform admins are superusers.
     """
-    SERVICE_NAME_CHOICES = [
-        ('farm_calendar', 'Farm Calendar'),
-        ('gatekeeper', 'Gatekeeper'),
-        ('weather_data', 'Weather Data'),
-        ('unknown', 'Unknown'),
-    ]
-
     uuid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True)
     contact_no = models.CharField(max_length=10, null=True, db_index=True, default='', blank=True,

@@ -157,11 +157,9 @@ INTERNAL_GK_URL = os.getenv('INTERNAL_GK_URL', 'http://gatekeeper:8001/')
 DEBUG = _env_flag('DJANGO_DEBUG')
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
-EXTRA_ALLOWED_HOSTS = os.environ.get('EXTRA_ALLOWED_HOSTS', '')
-
-if EXTRA_ALLOWED_HOSTS:
-    EXTRA_ALLOWED_HOSTS = [host.strip() for host in EXTRA_ALLOWED_HOSTS.split(',') if host.strip()]
-    ALLOWED_HOSTS.extend(EXTRA_ALLOWED_HOSTS)
+# Extra host names, comma-separated; read once here and used for the CSRF origins below too.
+_extra_hosts = [host.strip() for host in os.environ.get('EXTRA_ALLOWED_HOSTS', '').split(',') if host.strip()]
+ALLOWED_HOSTS.extend(_extra_hosts)
 
 ALLOWED_HOSTS = list(dict.fromkeys(ALLOWED_HOSTS))
 
@@ -200,9 +198,6 @@ def generate_csrf_trusted_origins(base_domains):
             deduped.append(o)
     return deduped
 
-
-_extra_hosts_raw = os.getenv("EXTRA_ALLOWED_HOSTS", "")
-_extra_hosts = [h.strip() for h in _extra_hosts_raw.split(",") if h.strip()]
 
 BASE_DOMAINS = ["localhost", "127.0.0.1", "[::1]"]
 for h in _extra_hosts:
@@ -521,8 +516,5 @@ LOGGING = {
         },
     },
 }
-
-FARM_CALENDAR = os.getenv('FARM_CALENDAR')
-IRM = os.getenv('IRM')
 
 GATEKEEPER_URL = os.getenv('GATEKEEPER_URL')

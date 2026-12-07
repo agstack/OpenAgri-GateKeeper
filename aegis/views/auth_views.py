@@ -89,9 +89,7 @@ class LoginView(FormView):
                 clear_login_failures(request, identifier=username)
 
                 # Determine the redirect URL
-                if next_url == "FarmCalendar":
-                    next_url = settings.AVAILABLE_SERVICES.get(next_url, {}).get('post_auth')
-                elif next_url == "IrrigationManagement":
+                if next_url in ("FarmCalendar", "IrrigationManagement"):
                     next_url = settings.AVAILABLE_SERVICES.get(next_url, {}).get('post_auth')
                 elif not next_url:
                     next_url = self.success_url

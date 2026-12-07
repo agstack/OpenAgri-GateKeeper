@@ -5,6 +5,7 @@ hard delete where records must be kept.
 """
 import csv
 import io
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -106,3 +107,16 @@ class ExportAndBulkDeleteTests(AdminActionsTestCase):
         page = admin.site._registry[RegisteredService]
         self.assertIn("Active", page.status_badge(RegisteredService(status=1)))
         self.assertIn("#ef4444", page.status_badge(RegisteredService(status=0)))
+
+
+class CatalogueRefreshTests(AdminActionsTestCase):
+    def test_a_failed_refresh_is_logged_and_the_cached_copy_shown_without_internal_details(self):
+        url = reverse("admin:aegis_farmcalendarresourcecache_changelist")
+        failure = RuntimeError("http://10.0.0.5:8002/api/v1/Farm/ refused the connection")
+        with patch("aegis.admin.scopes.ensure_farmcalendar_catalog_fresh", side_effect=failure), \
+                self.assertLogs("aegis.admin.scopes", "WARNING") as logs:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "The reason is in the GateKeeper log.")
+        self.assertNotContains(response, "10.0.0.5")
+        self.assertIs(logs.records[0].exc_info[1], failure)

@@ -40,16 +40,11 @@ class Command(BaseCommand):
             return False
 
     def check_pending_migrations(self):
-        """True if a latest (leaf) migration is not applied yet; only the first database is checked."""
-        for db_connection in connections.all():
-            executor = MigrationExecutor(db_connection)
-            targets = executor.loader.graph.leaf_nodes()
-            recorder = MigrationRecorder(db_connection)
-            applied = recorder.applied_migrations()
-
-            unapplied = [migration for migration in targets if migration not in applied]
-
-            return len(unapplied) > 0
+        """True if a latest (leaf) migration is not applied yet on the default database (the only one)."""
+        db_connection = connections['default']
+        targets = MigrationExecutor(db_connection).loader.graph.leaf_nodes()
+        applied = MigrationRecorder(db_connection).applied_migrations()
+        return any(migration not in applied for migration in targets)
 
     def seed_services(self):
         """Make sure every service, its actions and its roles exist (adds what is missing, changes nothing).
