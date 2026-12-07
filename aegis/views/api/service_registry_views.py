@@ -917,11 +917,11 @@ class NewReverseProxyAPIView(APIView):
 
     def dispatch_request(self, request, path):
         LOG.debug("[GK][dispatch_request] method=%s path=%s", request.method, path)
+        # -------- Correlation id, set first so every error handler below can log it --------
+        corr_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
 
         try:
             scope_filter_summary = None
-            # -------- Correlation + basic request info --------
-            corr_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
             req_ct = (request.META.get("CONTENT_TYPE") or "").lower()
             req_cl = request.META.get("CONTENT_LENGTH")
             client_ip = request.META.get("REMOTE_ADDR") or "-"
@@ -1318,16 +1318,16 @@ class NewReverseProxyAPIView(APIView):
         except requests.Timeout:
             # No answer within GATEKEEPER_UPSTREAM_*_TIMEOUT: say so instead of a generic error.
             message = "The service took too long to answer. Please try again."
-            LOG.warning("GK PROXY TIMEOUT path=%s corr=%s", path, corr_id if 'corr_id' in locals() else "-")
+            LOG.warning("GK PROXY TIMEOUT path=%s corr=%s", path, corr_id)
             return JsonResponse({"detail": message, "error": message}, status=status.HTTP_504_GATEWAY_TIMEOUT)
 
         except requests.ConnectionError:
             message = "The service could not be reached. Please try again later."
-            LOG.warning("GK PROXY UNREACHABLE path=%s corr=%s", path, corr_id if 'corr_id' in locals() else "-")
+            LOG.warning("GK PROXY UNREACHABLE path=%s corr=%s", path, corr_id)
             return JsonResponse({"detail": message, "error": message}, status=status.HTTP_502_BAD_GATEWAY)
 
         except Exception as e:
-            LOG.error("GK FATAL corr=%s error=%s", corr_id if 'corr_id' in locals() else "-", str(e), exc_info=True)
+            LOG.error("GK FATAL corr=%s error=%s", corr_id, str(e), exc_info=True)
             return JsonResponse(
                 {'error': "An internal server error occurred. Please try again later."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

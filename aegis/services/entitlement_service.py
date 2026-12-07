@@ -102,6 +102,12 @@ def _apply_superuser_entitlements():
     services = {}
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
     actions_by_code = _active_service_actions()
+    fc_rows = list(
+        FarmCalendarResourceCache.objects.filter(
+            status=1,
+            resource_type__in=("farm", "parcel"),
+        ).values_list("resource_type", "resource_id")
+    )
 
     for service_code, service_name in active_services:
         entry = _ensure_service_entry(services, service_code, service_name)
@@ -109,10 +115,6 @@ def _apply_superuser_entitlements():
         entry["actions"].update(actions_by_code.get(service_code, ()))
 
         if _is_fc_service(service_code, service_name):
-            fc_rows = FarmCalendarResourceCache.objects.filter(
-                status=1,
-                resource_type__in=("farm", "parcel"),
-            ).values_list("resource_type", "resource_id")
             for scope_type, scope_id in fc_rows:
                 _append_assignment(
                     entry,
@@ -147,6 +149,14 @@ def _apply_tenant_user_entitlements(user, services):
 
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
     actions_by_code = _active_service_actions()
+    # Only tenant admins and read-only users get Farm Calendar for the whole tenant.
+    fc_rows = list(
+        FarmCalendarResourceCache.objects.filter(
+            status=1,
+            tenant_id=tenant_id,
+            resource_type__in=("farm", "parcel"),
+        ).values_list("resource_type", "resource_id")
+    ) if (is_tenant_admin or is_read_only) else []
     for service_code, service_name in active_services:
         is_fc = _is_fc_service(service_code, service_name)
         if is_fc and not (is_tenant_admin or is_read_only):
@@ -159,11 +169,6 @@ def _apply_tenant_user_entitlements(user, services):
         entry["actions"].update(actions_by_code.get(service_code, ()))
 
         if is_fc:
-            fc_rows = FarmCalendarResourceCache.objects.filter(
-                status=1,
-                tenant_id=tenant_id,
-                resource_type__in=("farm", "parcel"),
-            ).values_list("resource_type", "resource_id")
             for scope_type, scope_id in fc_rows:
                 _append_assignment(
                     entry,

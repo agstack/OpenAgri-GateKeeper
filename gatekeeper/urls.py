@@ -6,7 +6,7 @@ from django.contrib import admin
 from django.contrib.auth import logout
 from django.db import connection
 from django.http import HttpResponse, JsonResponse, HttpResponseRedirect
-from django.urls import path, include, re_path
+from django.urls import path, re_path
 
 from aegis.views import LoginView, RegisterView, WhoAmIView
 from aegis.views.home_view import HomeView
@@ -64,7 +64,6 @@ urlpatterns = [
 
     re_path(r'^api/proxy/(?P<path>.*)$', NewReverseProxyAPIView.as_view(), name='new_reverse_proxy'),
 
-    path('aegis/', include('aegis.urls', namespace='aegis')),
 
     path("healthz", health_check, name="health_check"),
     path("robots.txt", robots_txt),

@@ -37,6 +37,13 @@ jobs:
         run: ruff check .
 
       # The tests run on SQLite with throwaway keys, so they need no database server.
+      - name: Check that every model change has its migration
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/gk_check.sqlite3
+          DJANGO_SECRET_KEY: ci-only-not-a-secret
+          JWT_SIGNING_KEY: ci-only-not-a-secret
+        run: python manage.py makemigrations --check --dry-run
+
       - name: Run the tests
         env:
           DATABASE_URL: sqlite:///${{ runner.temp }}/gk_test.sqlite3

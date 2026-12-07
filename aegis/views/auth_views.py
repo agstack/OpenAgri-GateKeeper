@@ -1,5 +1,7 @@
 # views/auth_views.py
 
+import logging
+
 import requests
 
 from django.contrib import messages
@@ -20,6 +22,8 @@ from urllib.parse import urlencode, urlparse, urlunparse, parse_qs
 from aegis.forms import UserLoginForm, UserRegistrationForm
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
+
+LOG = logging.getLogger(__name__)
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -64,8 +68,9 @@ class LoginView(FormView):
                     data={"username": username, "password": password},
                     timeout=(settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT),
                 )
-            except requests.RequestException as e:
-                form.add_error(None, f"Could not connect to Gatekeeper: {str(e)}")
+            except requests.RequestException:
+                LOG.exception("Sign-in form: could not reach the GateKeeper API at %s", login_url)
+                form.add_error(None, "Sign-in is not available right now. Please try again in a moment.")
                 return self.render_to_response(self.get_context_data(form=form))
 
             if response.status_code == status.HTTP_200_OK:

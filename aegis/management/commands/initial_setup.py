@@ -4,7 +4,7 @@ import os
 
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
-from django.db import connections, connection
+from django.db import connections
 from django.db.utils import OperationalError
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
@@ -35,16 +35,6 @@ class Command(BaseCommand):
         except OperationalError:
             # Handle cases where the database isn't initialised yet
             self.stdout.write(self.style.WARNING('Database not initialised. No migrations applied yet.'))
-            return False
-
-    def check_table_exists(self, table_name):
-        """Check if a specific table exists (MySQL-specific)."""
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(f"SHOW TABLES LIKE '{table_name}'")
-                return cursor.fetchone() is not None
-        except Exception as e:
-            self.stdout.write(self.style.ERROR(f'Error checking table existence: {str(e)}'))
             return False
 
     def check_pending_migrations(self):
@@ -81,7 +71,6 @@ class Command(BaseCommand):
         # Check if migrations are already applied
         if not self.check_migration_applied():
             self.stdout.write(self.style.WARNING('No migrations found. Running migrations...'))
-            call_command('makemigrations')
             call_command('migrate')
         elif self.check_pending_migrations():
             self.stdout.write(self.style.SUCCESS('Pending migrations detected, running migrations...'))
@@ -89,11 +78,6 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.SUCCESS('Migrations already applied. Skipping migration step.'))
 
-
-        # Check if essential tables exist
-        if not self.check_table_exists('auth_user'):
-            self.stdout.write(self.style.WARNING('auth_user table not found. Running migrations...'))
-            call_command('migrate')
 
         # Database cache tables (e.g. the sign-in lockout counts); does nothing if they exist.
         self.stdout.write(self.style.SUCCESS('Ensuring cache tables exist...'))
