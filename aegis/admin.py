@@ -18,7 +18,7 @@ from .models import (Tenant, DefaultAuthUserExtend, ServiceMaster, PermissionMas
                      RegisteredService, BlacklistedAccess, BlacklistedRefresh, RequestLog, GroupServiceAccess,
                      ServiceScopeAssignment, FarmCalendarResourceCache, ServiceRole)
 from .services.fc_catalog_sync import ensure_farmcalendar_catalog_fresh
-from .services.entitlement_service import fc_service_queryset
+from .services.farmcalendar import fc_service_queryset, is_farmcalendar
 
 
 class HiddenGroupAdmin(admin.ModelAdmin):
@@ -230,11 +230,9 @@ class ServiceScopeAssignmentAdminForm(forms.ModelForm):
             cleaned_data["actions"] = sorted(set(permissions_direct))
 
         service_for_scope = service or getattr(role_ref, "service", None)
-        is_fc = False
-        if service_for_scope is not None:
-            code = (service_for_scope.service_code or "").strip().lower()
-            name = (service_for_scope.service_name or "").strip().lower()
-            is_fc = code in {"fc", "farmcalendar"} or name in {"farmcalendar", "farm calendar"}
+        is_fc = service_for_scope is not None and is_farmcalendar(
+            service_for_scope.service_code, service_for_scope.service_name
+        )
 
         if is_fc:
             if scope_type == "farm":
@@ -314,6 +312,35 @@ class SoftDeleteActions(admin.ModelAdmin):
     def restore_selected(self, request, queryset):
         updated = queryset.update(status=1, deleted_at=None)
         self.message_user(request, f"{updated} record(s) restored.", level=messages.SUCCESS)
+
+
+class NoBulkHardDeleteMixin:
+    """Takes away Django's bulk "Delete selected" action, so records are soft-deleted instead."""
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+
+class ReleasingSoftDeleteActions(SoftDeleteActions):
+    """
+    Soft delete through each record's own soft_delete(), which also releases its unique
+    identifiers (names, codes, login names) so they can be used again.
+    """
+    soft_delete_message = "{count} record(s) soft-deleted and identifiers released."
+
+    @admin.action(description="Soft delete selected")
+    def soft_delete_selected(self, request, queryset):
+        updated = 0
+        for obj in queryset.exclude(status=2):
+            obj.soft_delete()
+            updated += 1
+        self.message_user(
+            request,
+            self.soft_delete_message.format(count=updated),
+            level=messages.WARNING,
+        )
 
 
 class HideDeletedByDefaultMixin:
@@ -468,7 +495,7 @@ class TenantScopedAdminMixin:
 
 
 @admin.register(Tenant)
-class TenantAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class TenantAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, ReleasingSoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("code", "slug", "name", "status_badge", "updated_at")
     list_filter = ("status", "updated_at", "created_at")
     search_fields = ("code", "slug", "name")
@@ -479,25 +506,10 @@ class TenantAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadg
     actions = ("mark_active", "mark_inactive", "soft_delete_selected", "restore_selected", "export_as_csv")
     EXPORT_FIELDS = ("code", "slug", "name", "status", "created_at", "updated_at", "deleted_at")
 
-    @admin.action(description="Soft delete selected")
-    def soft_delete_selected(self, request, queryset):
-        updated = 0
-        for obj in queryset.exclude(status=2):
-            obj.soft_delete()
-            updated += 1
-        self.message_user(
-            request,
-            f"{updated} tenant record(s) soft-deleted and identifiers released.",
-            level=messages.WARNING,
-        )
-
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
+    soft_delete_message = "{count} tenant record(s) soft-deleted and identifiers released."
 
 @admin.register(DefaultAuthUserExtend)
-class DefaultAuthUserExtendAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, UserAdmin, CSVExportMixin, StatusBadgeMixin, BoolBadgeMixin, SoftDeleteActions, ActivateDeactivateActions):
+class DefaultAuthUserExtendAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, UserAdmin, CSVExportMixin, StatusBadgeMixin, BoolBadgeMixin, ReleasingSoftDeleteActions, ActivateDeactivateActions):
     """
         Polished user admin for DefaultAuthUserExtend (inherits BaseModel):
         - Status badge, soft-delete/restore, activate/deactivate
@@ -625,23 +637,7 @@ class DefaultAuthUserExtendAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMix
             obj.is_superuser = False
         super().save_model(request, obj, form, change)
 
-    @admin.action(description="Soft delete selected")
-    def soft_delete_selected(self, request, queryset):
-        updated = 0
-        for obj in queryset.exclude(status=2):
-            obj.soft_delete()
-            updated += 1
-        self.message_user(
-            request,
-            f"{updated} user record(s) soft-deleted and login identifiers released.",
-            level=messages.WARNING,
-        )
-
-    # Remove hard delete (nudge admins to soft-delete)
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
+    soft_delete_message = "{count} user record(s) soft-deleted and login identifiers released."
 
     # Show all (including deleted); default manager already does that
     def get_queryset(self, request):
@@ -655,7 +651,7 @@ class DefaultAuthUserExtendAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMix
 
 
 @admin.register(ServiceMaster)
-class ServiceMasterAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class ServiceMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, ReleasingSoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("service_code", "service_name", "status_badge", "updated_at")
     list_display_links = ("service_code", "service_name")
     list_filter  = ("status", "updated_at", "created_at")
@@ -670,27 +666,11 @@ class ServiceMasterAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, Sta
     actions = ("mark_active", "mark_inactive", "soft_delete_selected", "restore_selected", "export_as_csv")
     EXPORT_FIELDS = ("service_code", "service_name", "service_description", "status", "created_at", "updated_at", "deleted_at")
 
-    @admin.action(description="Soft delete selected")
-    def soft_delete_selected(self, request, queryset):
-        updated = 0
-        for obj in queryset.exclude(status=2):
-            obj.soft_delete()
-            updated += 1
-        self.message_user(
-            request,
-            f"{updated} service record(s) soft-deleted and identifiers released.",
-            level=messages.WARNING,
-        )
-
-    # Remove hard delete
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
+    soft_delete_message = "{count} service record(s) soft-deleted and identifiers released."
 
 
 @admin.register(PermissionMaster)
-class PermissionMasterAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class PermissionMasterAdmin(NoBulkHardDeleteMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("id", "service_code", "action", "status_badge", "updated_at")
     list_filter = ("action", "is_virtual", "status", "updated_at", "created_at")
     search_fields = ("service__service_code", "service__service_name", "action")
@@ -715,14 +695,9 @@ class PermissionMasterAdmin(SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, 
         qs = super().get_queryset(request)
         return qs.select_related("service")
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
-
 
 @admin.register(CustomPermissions)
-class CustomPermissionsAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class CustomPermissionsAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     tenant_field_name = "user__tenant"
     list_display = ("id", "user_email", "permission_display", "status_badge", "updated_at")
     list_filter = ("status", "updated_at", "created_at")
@@ -768,14 +743,9 @@ class CustomPermissionsAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, 
             raise forms.ValidationError("You can only manage custom permissions for users in your tenant.")
         super().save_model(request, obj, form, change)
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
-
 
 @admin.register(GroupCustomPermissions)
-class GroupCustomPermissionsAdmin(HiddenAdminMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class GroupCustomPermissionsAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, SuperuserOnlyAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("group_name", "permission_count", "status_badge", "updated_at")
     list_display_links = ("group_name",)
     list_filter = ("status", "updated_at", "created_at")
@@ -803,11 +773,6 @@ class GroupCustomPermissionsAdmin(HiddenAdminMixin, SuperuserOnlyAdminMixin, Hid
         # Use prefetch_related for the M2M to avoid N+1 on permission_count view clicks
         qs = super().get_queryset(request)
         return qs.select_related("group").prefetch_related("permission_names")
-
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
 
 
 @admin.register(RegisteredService)
@@ -870,7 +835,7 @@ class BlacklistedAccessAdmin(CSVExportMixin, admin.ModelAdmin):
                            colour, "—")
 
 @admin.register(GroupServiceAccess)
-class GroupServiceAccessAdmin(HiddenAdminMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class GroupServiceAccessAdmin(NoBulkHardDeleteMixin, HiddenAdminMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("tenant_display", "group_name", "service_code", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "updated_at", "created_at", "group")
     search_fields = ("group__name", "service__service_code", "service__service_name")
@@ -899,14 +864,9 @@ class GroupServiceAccessAdmin(HiddenAdminMixin, TenantScopedAdminMixin, HideDele
         qs = super().get_queryset(request)
         return qs.select_related("group", "service")
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
-
 
 @admin.register(ServiceRole)
-class ServiceRoleAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class ServiceRoleAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("tenant_display", "role_name", "role_code", "service_code", "permission_list", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "service", "updated_at", "created_at")
     search_fields = ("role_name", "role_code", "tenant__code", "tenant__name", "service__service_code", "service__service_name", "description")
@@ -1011,14 +971,9 @@ class ServiceRoleAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, Status
     def has_delete_permission(self, request, obj=None):
         return self.has_view_permission(request, obj=obj)
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
-
 
 @admin.register(ServiceScopeAssignment)
-class ServiceScopeAssignmentAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class ServiceScopeAssignmentAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     form = ServiceScopeAssignmentAdminForm
     list_display = ("tenant_display", "subject_display", "service_code", "role_display", "scope_type", "scope_display", "actions_display", "status_badge", "updated_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "service", "scope_type", "role_ref", "updated_at", "created_at")
@@ -1141,50 +1096,13 @@ class ServiceScopeAssignmentAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMi
 
         form = RequestAwareServiceScopeAssignmentForm
         self._disable_related_widget_controls(form, "tenant")
-        if request.user.is_superuser:
-            if "service" in form.base_fields:
-                form.base_fields["service"].queryset = fc_service_queryset(
-                    ServiceMaster.objects.filter(status=1)
-                ).order_by("service_code")
-            return form
-        if "service" in form.base_fields:
-            form.base_fields["service"].queryset = fc_service_queryset(
-                ServiceMaster.objects.filter(status=1)
-            ).order_by("service_code")
-        if "tenant" in form.base_fields:
+        # The service list is limited to Farm Calendar in formfield_for_foreignkey, and the form itself
+        # limits roles, users, farms and parcels to the tenant (it gets the request above). Only the
+        # tenant field is set here: a tenant admin can grant in their own tenant only.
+        if not request.user.is_superuser and "tenant" in form.base_fields:
             form.base_fields["tenant"].queryset = Tenant.objects.filter(id=request.user.tenant_id)
             form.base_fields["tenant"].initial = request.user.tenant_id
             form.base_fields["tenant"].disabled = True
-        if "subject_user" in form.base_fields:
-            form.base_fields["subject_user"].queryset = DefaultAuthUserExtend.objects.filter(
-                tenant_id=request.user.tenant_id,
-                is_tenant_admin=False,
-            ).order_by("email")
-        if "role_ref" in form.base_fields:
-            form.base_fields["role_ref"].queryset = ServiceRole.objects.filter(
-                status=1,
-                tenant_id=request.user.tenant_id,
-                service__in=fc_service_queryset(ServiceMaster.objects.filter(status=1)),
-            ).select_related("service", "tenant").order_by("service__service_code", "role_name")
-        if "scope_farms" in form.base_fields:
-            form.base_fields["scope_farms"].queryset = FarmCalendarResourceCache.objects.filter(
-                tenant_id=request.user.tenant_id,
-                resource_type="farm",
-                status=1,
-            ).order_by("name", "resource_id")
-        if "scope_parcels" in form.base_fields:
-            form.base_fields["scope_parcels"].queryset = FarmCalendarResourceCache.objects.filter(
-                tenant_id=request.user.tenant_id,
-                resource_type="parcel",
-                status=1,
-            ).order_by("name", "resource_id")
-        if "subject_user" in form.base_fields:
-            form.base_fields["subject_user"].queryset = DefaultAuthUserExtend.objects.filter(
-                tenant_id=request.user.tenant_id,
-                is_tenant_admin=False,
-                is_superuser=False,
-                status=1,
-            ).order_by("email")
         return form
 
     def get_autocomplete_fields(self, request):
@@ -1239,14 +1157,9 @@ class ServiceScopeAssignmentAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMi
                 level=messages.SUCCESS,
             )
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
-
 
 @admin.register(FarmCalendarResourceCache)
-class FarmCalendarResourceCacheAdmin(TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
+class FarmCalendarResourceCacheAdmin(NoBulkHardDeleteMixin, TenantScopedAdminMixin, HideDeletedByDefaultMixin, StatusBadgeMixin, SoftDeleteActions, ActivateDeactivateActions, CSVExportMixin, admin.ModelAdmin):
     list_display = ("tenant_display", "resource_type", "resource_display", "parent_farm_display", "status_badge", "synced_at")
     list_filter = ("status", ("tenant", TenantCodeListFilter), "resource_type", "synced_at")
     search_fields = ("resource_id", "name", "farm_id")
@@ -1283,11 +1196,6 @@ class FarmCalendarResourceCacheAdmin(TenantScopedAdminMixin, HideDeletedByDefaul
             resource_id=obj.farm_id,
         ).values_list("name", flat=True).first()
         return f"{farm_name or '-'} [{obj.farm_id}]"
-
-    def get_actions(self, request):
-        actions = super().get_actions(request)
-        actions.pop("delete_selected", None)
-        return actions
 
     def changelist_view(self, request, extra_context=None):
         try:

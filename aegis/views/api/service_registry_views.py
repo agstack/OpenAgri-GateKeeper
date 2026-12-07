@@ -22,12 +22,12 @@ from aegis.models import FarmCalendarResourceCache, RegisteredService, ServiceMa
 from aegis.permissions import IsPlatformSuperuser
 from aegis.services.fc_catalog_sync import upsert_fc_cache_from_payload
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user
+from aegis.services.farmcalendar import is_farmcalendar, normalize_service_key
 from aegis.services.upstream_security import UpstreamPolicyError, validate_allowed_upstream
 
 LOG = logging.getLogger(__name__)
 
 
-FC_SERVICE_IDENTIFIERS = {"farmcalendar", "fc"}
 METHOD_ACTION_MAP = {
     "GET": "view",
     "HEAD": "view",
@@ -39,15 +39,6 @@ METHOD_ACTION_MAP = {
 }
 ALLOWED_PROXY_METHODS = frozenset(METHOD_ACTION_MAP)
 READ_ONLY_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-
-def _normalize_service_key(value: Optional[str]) -> str:
-    return (value or "").strip().lower()
-
-
-def _is_fc_service_name(value: Optional[str]) -> bool:
-    normalized = _normalize_service_key(value)
-    return normalized in FC_SERVICE_IDENTIFIERS or normalized == "farm calendar"
 
 
 def _is_read_only_post_route(service_entry) -> bool:
@@ -75,10 +66,10 @@ def _read_only_request_allowed(method: str, service_entry) -> bool:
 def _service_code_for(service_name: Optional[str]) -> Optional[str]:
     """Entitlement code of a registered (non-FarmCalendar) service, from GATEKEEPER_SERVICE_CODE_MAP."""
     mapping = {
-        _normalize_service_key(name): code
+        normalize_service_key(name): code
         for name, code in (getattr(settings, "GATEKEEPER_SERVICE_CODE_MAP", {}) or {}).items()
     }
-    return mapping.get(_normalize_service_key(service_name))
+    return mapping.get(normalize_service_key(service_name))
 
 
 def _service_action_denial(user, service_entry, method: str) -> Optional[str]:
@@ -101,7 +92,7 @@ def _service_action_denial(user, service_entry, method: str) -> Optional[str]:
     entitlement = next(
         (
             service for service in resolve_service_entitlements_for_user(user)
-            if _normalize_service_key(service.get("code")) == _normalize_service_key(code)
+            if normalize_service_key(service.get("code")) == normalize_service_key(code)
         ),
         None,
     )
@@ -210,7 +201,7 @@ def _collect_scope_targets(item: object) -> tuple[set[str], set[str]]:
             return
         if isinstance(value, dict):
             item_id = _extract_uuidish(value.get("@id") or value.get("id"))
-            item_type = _normalize_service_key(value.get("@type") or value.get("resource_type"))
+            item_type = normalize_service_key(value.get("@type") or value.get("resource_type"))
             if item_type == "farm" and item_id:
                 farm_ids.add(item_id)
             elif item_type == "parcel" and item_id:
@@ -312,7 +303,7 @@ def _existing_record_targets(record: object) -> tuple[set[str], set[str]]:
     record by the farms/parcels it refers to.
     """
     if isinstance(record, dict):
-        record_type = _normalize_service_key(record.get("@type") or record.get("resource_type"))
+        record_type = normalize_service_key(record.get("@type") or record.get("resource_type"))
         record_id = _extract_uuidish(record.get("@id") or record.get("id"))
         if record_id and record_type == "farm":
             return {record_id}, set()
@@ -354,7 +345,7 @@ def _resolve_fc_write_targets(
 
 def _get_fc_entitlement(user):
     for service in resolve_service_entitlements_for_user(user):
-        if _is_fc_service_name(service.get("code")) or _is_fc_service_name(service.get("name")):
+        if is_farmcalendar(service.get("code"), service.get("name")):
             return service
     return None
 
@@ -502,7 +493,7 @@ def _item_allowed_for_fc(
     parcel_tenants: dict[str, Optional[str]],
 ) -> bool:
     item_id = _extract_uuidish(item.get("@id") or item.get("id"))
-    item_type = _normalize_service_key(item.get("@type") or item.get("resource_type"))
+    item_type = normalize_service_key(item.get("@type") or item.get("resource_type"))
 
     if item_type == "farm" and item_id:
         return _farm_allowed(item_id, allowed_farms, tenant_id, farm_tenants)
@@ -984,7 +975,7 @@ class NewReverseProxyAPIView(APIView):
 
             # Every mapped service: the request's action must be in the user's entitlement
             # (the same one /api/me/ returns), so hidden buttons are backed by a refusal here.
-            if request.method.upper() != "OPTIONS" and not _is_fc_service_name(service_entry.service_name):
+            if request.method.upper() != "OPTIONS" and not is_farmcalendar(service_entry.service_name):
                 denial = _service_action_denial(request.user, service_entry, request.method)
                 if denial:
                     LOG.warning(
@@ -1091,7 +1082,7 @@ class NewReverseProxyAPIView(APIView):
             # Resolved once here for every FarmCalendar request except OPTIONS, and
             # reused below to filter the answer of a GET.
             fc_entitlement = None
-            if method != "OPTIONS" and _is_fc_service_name(service_entry.service_name):
+            if method != "OPTIONS" and is_farmcalendar(service_entry.service_name):
                 fc_entitlement = _get_fc_entitlement(request.user)
                 if not fc_entitlement and not getattr(request.user, "is_superuser", False):
                     LOG.warning(
@@ -1212,7 +1203,7 @@ class NewReverseProxyAPIView(APIView):
                 method in {"POST", "PUT", "PATCH"}
                 and 200 <= resp.status_code < 300
                 and _is_json_media_type(resp_ct)
-                and _is_fc_service_name(service_entry.service_name)
+                and is_farmcalendar(service_entry.service_name)
             ):
                 payload = resp.json()
                 stamped_rows = upsert_fc_cache_from_payload(
@@ -1238,7 +1229,7 @@ class NewReverseProxyAPIView(APIView):
                 method == "GET"
                 and resp.status_code == 200
                 and _is_json_media_type(resp_ct)
-                and _is_fc_service_name(service_entry.service_name)
+                and is_farmcalendar(service_entry.service_name)
             ):
                 if fc_entitlement and not fc_entitlement.get("unrestricted"):
                     farm_actions, parcel_actions = _build_scope_action_maps(fc_entitlement)

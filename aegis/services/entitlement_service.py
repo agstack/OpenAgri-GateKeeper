@@ -13,34 +13,10 @@ from aegis.models import (
 
 
 from aegis.models import RegisteredService
+from aegis.services.farmcalendar import is_farmcalendar
 
-FC_SERVICE_IDENTIFIERS = {"farmcalendar", "fc"}
 READ_ONLY_ROLE = "read_only"
 READ_ONLY_ACTIONS = frozenset({"view"})
-
-
-def _normalize_service_key(value):
-    return (value or "").strip().lower()
-
-
-def _is_fc_service(service_code, service_name):
-    return (
-        _normalize_service_key(service_code) in FC_SERVICE_IDENTIFIERS
-        or _normalize_service_key(service_name) in FC_SERVICE_IDENTIFIERS
-        or _normalize_service_key(service_name) == "farm calendar"
-    )
-
-
-def fc_service_queryset(base_qs=None):
-    """Filter a ServiceMaster queryset (default: all rows) down to FC."""
-    if base_qs is None:
-        base_qs = ServiceMaster.objects.all()
-    return base_qs.filter(
-        Q(service_code__iexact="FC")
-        | Q(service_code__iexact="farmcalendar")
-        | Q(service_name__iexact="Farm Calendar")
-        | Q(service_name__iexact="FarmCalendar")
-    )
 
 
 def _empty_service_entry(service_code, service_name):
@@ -114,7 +90,7 @@ def _apply_superuser_entitlements():
         entry["unrestricted"] = True
         entry["actions"].update(actions_by_code.get(service_code, ()))
 
-        if _is_fc_service(service_code, service_name):
+        if is_farmcalendar(service_code, service_name):
             for scope_type, scope_id in fc_rows:
                 _append_assignment(
                     entry,
@@ -158,7 +134,7 @@ def _apply_tenant_user_entitlements(user, services):
         ).values_list("resource_type", "resource_id")
     ) if (is_tenant_admin or is_read_only) else []
     for service_code, service_name in active_services:
-        is_fc = _is_fc_service(service_code, service_name)
+        is_fc = is_farmcalendar(service_code, service_name)
         if is_fc and not (is_tenant_admin or is_read_only):
             continue
 
@@ -309,7 +285,7 @@ def installed_service_codes():
     names = RegisteredService.objects.filter(status=1).values_list("service_name", flat=True).distinct()
     codes = set()
     for name in names:
-        if _normalize_service_key(name) in FC_SERVICE_IDENTIFIERS:
+        if is_farmcalendar(name):
             codes.add("FC")
         code = settings.GATEKEEPER_SERVICE_CODE_MAP.get(name)
         if code:

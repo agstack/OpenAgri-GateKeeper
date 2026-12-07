@@ -23,6 +23,7 @@ from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarReso
 from aegis.serializers import CustomTokenObtainPairSerializer
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
+from aegis.services.farmcalendar import is_farmcalendar
 from aegis.throttles import (
     TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
     register_login_failure,
@@ -43,12 +44,6 @@ def _not_a_json_object(request):
         {"success": False, "detail": NOT_A_JSON_OBJECT_MESSAGE, "error": NOT_A_JSON_OBJECT_MESSAGE},
         status=status.HTTP_400_BAD_REQUEST,
     )
-
-
-def _is_fc_service_payload(service_payload):
-    code = (service_payload.get("code") or "").strip().lower()
-    name = (service_payload.get("name") or "").strip().lower()
-    return code in {"fc", "farmcalendar"} or name in {"farmcalendar", "farm calendar"}
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -311,7 +306,7 @@ class FarmCalendarScopeAPIView(APIView):
 
     def get(self, request):
         services_payload = resolve_service_entitlements_for_user(request.user)
-        fc_payload = next((s for s in services_payload if _is_fc_service_payload(s)), None)
+        fc_payload = next((s for s in services_payload if is_farmcalendar(s.get("code"), s.get("name"))), None)
 
         if fc_payload is None:
             fc_payload = {
