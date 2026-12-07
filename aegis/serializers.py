@@ -41,7 +41,6 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token["username"] = user.username
         token["first_name"] = user.first_name
         token["last_name"] = user.last_name
-        # token["service_name"] = user.service_name
         token["uuid"] = str(getattr(user, "uuid", ""))
         token["service_access"] = resolve_service_entitlements_for_user(user)
         return token

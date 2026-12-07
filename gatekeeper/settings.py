@@ -154,7 +154,6 @@ INTERNAL_GK_URL = os.getenv('INTERNAL_GK_URL', 'http://gatekeeper:8001/')
 
 # Default DEBUG to False
 DEBUG = _env_flag('DJANGO_DEBUG')
-# DEBUG = 'DJANGO_DEBUG' in os.environ and os.getenv('DJANGO_DEBUG', '').strip().lower() in ('true', '1', 't')
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 EXTRA_ALLOWED_HOSTS = os.environ.get('EXTRA_ALLOWED_HOSTS', '')
@@ -423,19 +422,6 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Custom user model replacing the default Django user model.
 AUTH_USER_MODEL = 'aegis.DefaultAuthUserExtend'
 
-DJANGO_PORT = os.getenv('DJANGO_PORT', '8001')
-
-
-# same with this data, also cames in the service announcement
-# in the service registration endpoint
-REVERSE_PROXY_MAPPING = {
-    'FarmActivities': 'FarmCalendar',
-    'FarmActivityTypes': 'FarmCalendar',
-    'FarmAssets': 'FarmCalendar',
-    'FarmPlants': 'FarmCalendar',
-    'WeeklyWeatherForecast': 'WeatherService',
-}
-
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=JWT_ACCESS_TOKEN_MINUTES),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=JWT_REFRESH_TOKEN_DAYS),
@@ -493,17 +479,6 @@ CACHES = {
         'LOCATION': 'gatekeeper_security_cache',
     },
 }
-
-# OAUTH2_PROVIDER = {
-#     'ACCESS_TOKEN_EXPIRE_SECONDS': 36000,
-#     'REFRESH_TOKEN_EXPIRE_SECONDS': 864000,
-#
-#     'SCOPES': {
-#         'read': 'Read scope',
-#         'write': 'Write scope',
-#         'groups': 'Access to your groups',
-#     }
-# }
 
 LOGGING = {
     'version': 1,

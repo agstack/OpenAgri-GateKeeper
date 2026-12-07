@@ -41,8 +41,6 @@ def admin_logout_redirect(request):
     return HttpResponseRedirect("/admin/login/?next=/admin/")
 
 urlpatterns = [
-    # path('o/', include('oauth2_provider.urls', namespace='oauth2_provider')),
-
     path('', HomeView.as_view(), name='home'),
 
     path('admin/logout/', admin_logout_redirect, name='admin_logout_redirect'),
