@@ -169,9 +169,13 @@ def _get_fc_access_token(timeout=10):
 
 def sync_farmcalendar_catalog(timeout=10):
     """
-    Pull Farm and FarmParcels from FC and upsert cache rows.
-    This sync updates only the GK-side catalog mirror; it does not mutate
-    authorization assignments such as ServiceScopeAssignment rows.
+    Pull Farm and FarmParcels from FC and upsert the GK-side cache rows.
+
+    Farms and parcels that FC returns are added to the cache or made active
+    again. Those it no longer returns are deactivated in the cache, and so are
+    the scope assignments (ServiceScopeAssignment rows) that point to them, so
+    nobody keeps a grant on a farm or parcel that is gone. No other assignment
+    is changed, and assignments are never created or re-activated here.
     """
     api_root = _normalize_fc_api_root()
     token = _get_fc_access_token(timeout=timeout)
