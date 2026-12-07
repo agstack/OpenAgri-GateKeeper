@@ -410,26 +410,19 @@ def _has_fc_service_wide_action(fc_entitlement, action: Optional[str]) -> bool:
     return action in actions and bool(roles.intersection({"admin", "tenant_admin"}))
 
 
-def _parcel_to_farm_map():
-    mapping: dict[str, Optional[str]] = {}
-    for resource_id, farm_id in (
-        FarmCalendarResourceCache.objects.filter(status=1, resource_type="parcel")
-        .values_list("resource_id", "farm_id")
-    ):
-        if resource_id is None:
-            continue
-        mapping[str(resource_id)] = str(farm_id) if farm_id else None
-    return mapping
-
-
-def _resource_tenant_maps() -> tuple[dict[str, Optional[str]], dict[str, Optional[str]]]:
+def _resource_maps() -> tuple[dict[str, Optional[str]], dict[str, Optional[str]], dict[str, Optional[str]]]:
+    """
+    Read the active farms and parcels of the FarmCalendar cache once and return
+    (parcel -> farm, farm -> tenant, parcel -> tenant).
+    """
+    parcel_to_farm: dict[str, Optional[str]] = {}
     farm_tenants: dict[str, Optional[str]] = {}
     parcel_tenants: dict[str, Optional[str]] = {}
-    for resource_type, resource_id, tenant_id in (
+    for resource_type, resource_id, farm_id, tenant_id in (
         FarmCalendarResourceCache.objects.filter(
             status=1,
             resource_type__in=("farm", "parcel"),
-        ).values_list("resource_type", "resource_id", "tenant_id")
+        ).values_list("resource_type", "resource_id", "farm_id", "tenant_id")
     ):
         if resource_id is None:
             continue
@@ -437,8 +430,9 @@ def _resource_tenant_maps() -> tuple[dict[str, Optional[str]], dict[str, Optiona
         if resource_type == "farm":
             farm_tenants[str(resource_id)] = normalized_tenant
         elif resource_type == "parcel":
+            parcel_to_farm[str(resource_id)] = str(farm_id) if farm_id else None
             parcel_tenants[str(resource_id)] = normalized_tenant
-    return farm_tenants, parcel_tenants
+    return parcel_to_farm, farm_tenants, parcel_tenants
 
 
 def _farm_within_tenant(farm_id: Optional[str], tenant_id: Optional[str], farm_tenants: dict[str, Optional[str]]) -> bool:
@@ -536,8 +530,7 @@ def _item_allowed_for_fc(
 
 
 def _filter_fc_payload(data, allowed_farms: set[str], allowed_parcels: set[str], tenant_id: Optional[str]) -> tuple[object, bool]:
-    parcel_to_farm = _parcel_to_farm_map()
-    farm_tenants, parcel_tenants = _resource_tenant_maps()
+    parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps()
 
     if isinstance(data, list):
         filtered = [
@@ -716,24 +709,21 @@ class RegisterServiceAPIView(APIView):
                 status=status.HTTP_201_CREATED
             )
 
-        except (IntegrityError, DatabaseError) as db_error:
-            logging.error(f"Database error: {str(db_error)}")
+        except (IntegrityError, DatabaseError):
+            LOG.exception("Service registry: database error")
             return JsonResponse(
-                # {"error": f"Database error: {str(db_error)}"},
                 {"error": "A database error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         except ValidationError as val_error:
-            logging.error(f"Validation error: {str(val_error)}")
+            LOG.warning("Service registry: validation error: %s", val_error)
             return JsonResponse(
-                # {"error": f"Validation error: {str(val_error)}"},
                 {"error": "A validation error has occurred."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        except Exception as e:
-            logging.error(f"Unexpected error: {str(e)}")
+        except Exception:
+            LOG.exception("Service registry: unexpected error")
             return JsonResponse(
-                # {"error": f"Unexpected error: {str(e)}"},
                 {"error": "An unexpected error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -767,17 +757,15 @@ class ServiceDirectoryAPIView(APIView):
 
             return JsonResponse(list(services), safe=False, status=status.HTTP_200_OK)
 
-        except DatabaseError as db_error:
-            logging.error(f"Database error: {str(db_error)}")
+        except DatabaseError:
+            LOG.exception("Service registry: database error")
             return JsonResponse(
-                # {"error": f"Database error: {str(db_error)}"},
                 {"error": "A database error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        except Exception as e:
-            logging.error(f"Unexpected error: {str(e)}")
+        except Exception:
+            LOG.exception("Service registry: unexpected error")
             return JsonResponse(
-                # {"error": f"Unexpected error: {str(e)}"},
                 {"error": "An unexpected error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -836,17 +824,15 @@ class DeleteServiceAPIView(APIView):
                 status=status.HTTP_200_OK
             )
 
-        except DatabaseError as db_error:
-            logging.error(f"Database error: {str(db_error)}")
+        except DatabaseError:
+            LOG.exception("Service registry: database error")
             return JsonResponse(
-                # {"error": f"Database error: {str(db_error)}"},
                 {"error": "A database error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        except Exception as e:
-            logging.error(f"Unexpected error: {str(e)}")
+        except Exception:
+            LOG.exception("Service registry: unexpected error")
             return JsonResponse(
-                # {"error": f"Unexpected error: {str(e)}"},
                 {"error": "An unexpected error has occurred."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -909,11 +895,6 @@ class NewReverseProxyAPIView(APIView):
         # Check if the path ends with a slash; if not, redirect to the normalized path
         path = kwargs.get('path', '')
         LOG.debug("[GK][dispatch] method=%s raw_path=%s", request.method, path)
-
-        # # only normalise for non-OPTIONS
-        # if request.method != "OPTIONS" and not path.endswith("/"):
-        #     kwargs["path"] = f"{path}/"
-        #     LOG.debug("[GK][dispatch] normalized path -> %s", kwargs["path"])
 
         # normalise for ALL methods, including OPTIONS
         if path and not path.endswith("/"):
@@ -1107,6 +1088,9 @@ class NewReverseProxyAPIView(APIView):
                 # Always pass exact bytes to preserve multipart boundary & file payload
                 request_kwargs["data"] = raw_body
 
+            # Resolved once here for every FarmCalendar request except OPTIONS, and
+            # reused below to filter the answer of a GET.
+            fc_entitlement = None
             if method != "OPTIONS" and _is_fc_service_name(service_entry.service_name):
                 fc_entitlement = _get_fc_entitlement(request.user)
                 if not fc_entitlement and not getattr(request.user, "is_superuser", False):
@@ -1169,8 +1153,7 @@ class NewReverseProxyAPIView(APIView):
                                 status=403,
                             )
                         target_farms, target_parcels = write_targets
-                        parcel_to_farm = _parcel_to_farm_map()
-                        farm_tenants, parcel_tenants = _resource_tenant_maps()
+                        parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps()
                         tenant_id = str(request.user.tenant_id) if getattr(request.user, "tenant_id", None) else None
                         # Bind the scope check to the required action: only scopes
                         # that grant THIS action count as allowed for this write.
@@ -1257,7 +1240,6 @@ class NewReverseProxyAPIView(APIView):
                 and _is_json_media_type(resp_ct)
                 and _is_fc_service_name(service_entry.service_name)
             ):
-                fc_entitlement = _get_fc_entitlement(request.user)
                 if fc_entitlement and not fc_entitlement.get("unrestricted"):
                     farm_actions, parcel_actions = _build_scope_action_maps(fc_entitlement)
                     # Only surface scopes where the user can actually 'view'.

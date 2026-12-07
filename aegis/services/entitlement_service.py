@@ -86,22 +86,27 @@ def _append_assignment(entry, *, role, actions, scope_type, scope_id, source):
         entry["scopes"][scope_type].add(str(scope_id))
 
 
+def _active_service_actions():
+    """The actions of every active service, keyed by service code, read in one query."""
+    actions_by_code = defaultdict(set)
+    for service_code, action in PermissionMaster.objects.filter(
+        status=1,
+        service__status=1,
+    ).values_list("service__service_code", "action"):
+        if action:
+            actions_by_code[service_code].add(action)
+    return actions_by_code
+
+
 def _apply_superuser_entitlements():
     services = {}
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
+    actions_by_code = _active_service_actions()
 
     for service_code, service_name in active_services:
         entry = _ensure_service_entry(services, service_code, service_name)
         entry["unrestricted"] = True
-
-        permission_actions = PermissionMaster.objects.filter(
-            status=1,
-            service__status=1,
-            service__service_code=service_code,
-        ).values_list("action", flat=True)
-        for action in permission_actions:
-            if action:
-                entry["actions"].add(action)
+        entry["actions"].update(actions_by_code.get(service_code, ()))
 
         if _is_fc_service(service_code, service_name):
             fc_rows = FarmCalendarResourceCache.objects.filter(
@@ -141,6 +146,7 @@ def _apply_tenant_user_entitlements(user, services):
     tenant_wide_role = READ_ONLY_ROLE if is_read_only else "tenant_admin"
 
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
+    actions_by_code = _active_service_actions()
     for service_code, service_name in active_services:
         is_fc = _is_fc_service(service_code, service_name)
         if is_fc and not (is_tenant_admin or is_read_only):
@@ -150,14 +156,7 @@ def _apply_tenant_user_entitlements(user, services):
         if is_tenant_admin or is_read_only:
             entry["roles"].add(tenant_wide_role)
 
-        permission_actions = PermissionMaster.objects.filter(
-            status=1,
-            service__status=1,
-            service__service_code=service_code,
-        ).values_list("action", flat=True)
-        for action in permission_actions:
-            if action:
-                entry["actions"].add(action)
+        entry["actions"].update(actions_by_code.get(service_code, ()))
 
         if is_fc:
             fc_rows = FarmCalendarResourceCache.objects.filter(
