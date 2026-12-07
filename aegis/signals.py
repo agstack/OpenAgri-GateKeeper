@@ -12,9 +12,9 @@ def seed_standard_permissions(sender, instance, created, **kwargs):
     """When a service is created, creates its add, edit, view and delete PermissionMaster rows."""
     if not created:
         return
-    for action, _ in PermissionMaster.ACTION_CHOICES:
-        PermissionMaster.objects.get_or_create(
-            service=instance,
-            action=action,
-            defaults={"status": 1},
-        )
+    existing = set(PermissionMaster.objects.filter(service=instance).values_list("action", flat=True))
+    PermissionMaster.objects.bulk_create([
+        PermissionMaster(service=instance, action=action, status=1)
+        for action, _ in PermissionMaster.ACTION_CHOICES
+        if action not in existing
+    ])

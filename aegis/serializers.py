@@ -20,8 +20,11 @@ if TYPE_CHECKING:
 
 
 class _TextField(serializers.CharField):
-    """A CharField that refuses numbers instead of turning them into text. The sign-in lockout counts
-    failures per username only when the username is text, so a number must not reach the password check."""
+    """A CharField that refuses numbers instead of turning them into text.
+
+    The sign-in lockout counts failures per username only when the username is text, so a number must not reach the
+    password check.
+    """
 
     def to_internal_value(self, data):
         if not isinstance(data, str):
@@ -50,8 +53,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
-        """
-        Checks the name and password; any failure, a paused account included, gets the same refusal.
+        """Checks the name and password; any failure, a paused account included, gets the same refusal.
+
         Returns success and a new token pair; the access token carries its refresh token's JTI (rjti).
         """
         # Can be either the username or the email.

@@ -12,8 +12,8 @@ from .models import DefaultAuthUserExtend
 
 
 class UserRegistrationForm(forms.ModelForm):
-    """
-    New account details: optional names, a username, an email and the password typed twice.
+    """New account details: optional names, a username, an email and the password typed twice.
+
     Checks that the username and email are not already in use and that the password is acceptable.
     """
     first_name = forms.CharField(

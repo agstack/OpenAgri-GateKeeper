@@ -185,8 +185,7 @@ def generate_csrf_trusted_origins(base_domains):
             # Local dev: accept http/https and common ports
             origins.append(f"http://{base}")
             origins.append(f"https://{base}")
-            for port in dev_ports:
-                origins.append(f"http://{base}:{port}")
+            origins.extend(f"http://{base}:{port}" for port in dev_ports)
         else:
             # Public base: allow exact and wildcard subdomains
             origins.append(f"https://{base}")

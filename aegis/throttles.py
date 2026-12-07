@@ -1,5 +1,4 @@
-"""
-Sign-in lockout, and the request rates of the sign-in and session-renewal endpoints.
+"""Sign-in lockout, and the request rates of the sign-in and session-renewal endpoints.
 
 Failed sign-ins are counted in five ways, each over LOGIN_THROTTLE_WINDOW_SECONDS:
 - per sign-in name (username or email, as typed) and client address: the normal lockout
@@ -159,10 +158,10 @@ def check_login_allowed(request, identifier=""):
 
 
 def account_sign_in_paused(request, identifier, account):
-    """
-    True while the account `identifier` resolved to (`account`, None when there is none) is at one of
-    its limits. The caller then refuses the sign-in as if the password were wrong, without checking
-    it. Reads the same counts whether or not the account exists.
+    """True while the account `identifier` resolved to (`account`, None when there is none) is at one of its limits.
+
+    The caller then refuses the sign-in as if the password were wrong, without checking it. Reads the same counts
+    whether or not the account exists.
     """
     limits = _limits()
     for kind, key in _account_keys(request, identifier, account).items():
@@ -181,8 +180,10 @@ def register_login_failure(request, identifier=""):
 
 
 def clear_login_failures(request, identifier=""):
-    """After a successful sign-in, forget this name's and this account's failures. The per-address
-    count stays, so signing in to one's own account cannot be used to reset a password-spraying count."""
+    """After a successful sign-in, forget this name's and this account's failures.
+
+    The per-address count stays, so signing in to one's own account cannot be used to reset a password-spraying count.
+    """
     keys = _keys(request, identifier)
     for kind in ("pair", "identifier"):
         if kind in keys:

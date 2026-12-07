@@ -11,9 +11,9 @@ class Command(BaseCommand):
     help = "Generate ECC key pair and save them in the 'keys' folder at the project root."
 
     def handle(self, *args, **kwargs):
-        """
-        Writes keys/private_key.pem (unencrypted) and keys/public_key.pem, and notes it in
-        key_generation.log. Does nothing if both files already exist.
+        """Writes keys/private_key.pem (unencrypted) and keys/public_key.pem, and notes it in key_generation.log.
+
+        Does nothing if both files already exist.
         """
         # Use BASE_DIR from Django settings to locate the project root
         keys_folder = settings.BASE_DIR / "keys"

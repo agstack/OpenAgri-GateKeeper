@@ -52,27 +52,50 @@ class Command(BaseCommand):
             return len(unapplied) > 0
 
     def seed_services(self):
-        """Make sure every service, its actions and its roles exist (adds what is missing, changes nothing)."""
-        created = 0
-        for code, name in SERVICES:
-            service, made = ServiceMaster.objects.get_or_create(service_code=code, defaults={"service_name": name, "status": 1})
-            created += int(made)
-            perms = {}
-            for action in ACTIONS:
-                perms[action], _ = PermissionMaster.objects.get_or_create(service=service, action=action, defaults={"status": 1})
-            for role_code, actions in ROLES.items():
-                role, role_made = ServiceRole.objects.get_or_create(
-                    tenant=None, service=service, role_code=role_code,
-                    defaults={"role_name": role_code.title(), "description": f"{role_code.title()} role for {name}", "status": 1})
-                if role_made:
-                    role.permissions.set([perms[a] for a in actions])
-        self.stdout.write(self.style.SUCCESS(f'Services: {len(SERVICES)} ({created} created), actions and roles in place.'))
+        """Make sure every service, its actions and its roles exist (adds what is missing, changes nothing).
+
+        Reads what is there once per table and creates what is missing in bulk; a new role gets its actions, an existing
+        one is left as it is. Bulk inserts don't return ids on MySQL, so new rows are read back by their keys.
+        """
+        codes = [code for code, _ in SERVICES]
+        names = dict(SERVICES)
+        known = set(ServiceMaster.objects.filter(service_code__in=codes).values_list("service_code", flat=True))
+        new_services = [ServiceMaster(service_code=code, service_name=name, status=1) for code, name in SERVICES
+                        if code not in known]
+        ServiceMaster.objects.bulk_create(new_services)
+        services = {service.service_code: service for service in ServiceMaster.objects.filter(service_code__in=codes)}
+
+        have = set(PermissionMaster.objects.filter(service__in=services.values()).values_list("service_id", "action"))
+        PermissionMaster.objects.bulk_create([
+            PermissionMaster(service=services[code], action=action, status=1)
+            for code in codes for action in ACTIONS if (services[code].id, action) not in have
+        ])
+        perms = {(perm.service_id, perm.action): perm
+                 for perm in PermissionMaster.objects.filter(service__in=services.values(), action__in=ACTIONS)}
+
+        roles = ServiceRole.objects.filter(tenant__isnull=True, service__in=services.values())
+        have_roles = set(roles.values_list("service_id", "role_code"))
+        new_role_keys = {(services[code].id, role_code) for code in codes for role_code in ROLES
+                         if (services[code].id, role_code) not in have_roles}
+        ServiceRole.objects.bulk_create([
+            ServiceRole(tenant=None, service=services[code], role_code=role_code, role_name=role_code.title(),
+                        description=f"{role_code.title()} role for {names[code]}", status=1)
+            for code in codes for role_code in ROLES if (services[code].id, role_code) in new_role_keys
+        ])
+        link = ServiceRole.permissions.through
+        link.objects.bulk_create([
+            link(servicerole_id=role.id, permissionmaster_id=perms[(role.service_id, action)].id)
+            for role in roles.filter(role_code__in=list(ROLES)) if (role.service_id, role.role_code) in new_role_keys
+            for action in ROLES[role.role_code]
+        ])
+        self.stdout.write(self.style.SUCCESS(
+            f'Services: {len(SERVICES)} ({len(new_services)} created), actions and roles in place.'))
 
     def handle(self, *args, **options):
-        """
-        Migrates if needed, creates the cache tables, collects static files and seeds the services.
-        Then creates the superuser (SUPERUSER_*) and, if configured, the service account
-        (SERVICE_ACCOUNT_*) when they do not exist.
+        """Migrates if needed, creates the cache tables, collects static files and seeds the services.
+
+        Then creates the superuser (SUPERUSER_*) and, if configured, the service account (SERVICE_ACCOUNT_*) when they
+        do not exist.
         """
         self.stdout.write(self.style.SUCCESS('Checking for migration changes...'))
 

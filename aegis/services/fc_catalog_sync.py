@@ -10,6 +10,7 @@ import requests
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.utils import timezone as django_timezone
 
@@ -84,11 +85,54 @@ def _infer_resource_type(item):
     return None
 
 
-def upsert_fc_cache_from_payload(payload, *, tenant=None):
+# The fields an update of a cache row writes; synced_at and updated_at are set by hand because a bulk
+# update doesn't run the auto_now fields the way save() does.
+_CACHE_UPDATE_FIELDS = ("name", "farm_id", "payload", "status", "deleted_at", "synced_at", "updated_at")
+
+
+def _upsert_cache_rows(rows, attempts=2):
     """
-    Upsert FC cache rows from a response payload without mutating FC itself.
-    Used by GK to stamp tenant ownership of newly created farms/parcels after
-    successful proxied writes.
+    Adds or updates cache rows in a few queries instead of one per row, with the result of one update_or_create per
+    row: a later row for the same record wins, an existing record gets `values` (and fresh synced_at/updated_at),
+    and a new one is created from `create_values`. rows: (resource_type, resource_id, values, create_values).
+    An id that isn't a UUID raises ValidationError, as update_or_create does, but before anything is written.
+    """
+    to_key = FarmCalendarResourceCache._meta.get_field("resource_id").to_python
+    latest = {}
+    for resource_type, resource_id, values, create_values in rows:
+        latest[(resource_type, str(to_key(resource_id)))] = (resource_type, resource_id, values, create_values)
+    if not latest:
+        return
+    existing = {
+        (row.resource_type, str(row.resource_id)): row
+        for row in FarmCalendarResourceCache.objects.filter(resource_id__in={key[1] for key in latest})
+    }
+    now = django_timezone.now()
+    to_update, to_create = [], []
+    for key, (resource_type, resource_id, values, create_values) in latest.items():
+        row = existing.get(key)
+        if row is None:
+            to_create.append(FarmCalendarResourceCache(resource_type=resource_type, resource_id=resource_id, **create_values))
+            continue
+        for field, value in values.items():
+            setattr(row, field, value)
+        row.synced_at = row.updated_at = now
+        to_update.append(row)
+    try:
+        with transaction.atomic():
+            FarmCalendarResourceCache.objects.bulk_update(to_update, _CACHE_UPDATE_FIELDS)
+            FarmCalendarResourceCache.objects.bulk_create(to_create)
+    except IntegrityError:
+        # Another request cached one of these records meanwhile: read again and update it, as update_or_create does.
+        if attempts <= 1:
+            raise
+        _upsert_cache_rows(list(latest.values()), attempts - 1)
+
+
+def upsert_fc_cache_from_payload(payload, *, tenant=None):
+    """Upsert FC cache rows from a response payload without mutating FC itself.
+
+    Used by GK to stamp tenant ownership of newly created farms/parcels after successful proxied writes.
     """
     items = _extract_graph_items(payload)
     if isinstance(payload, dict) and not items:
@@ -96,6 +140,7 @@ def upsert_fc_cache_from_payload(payload, *, tenant=None):
 
     tenant_id = getattr(tenant, "id", tenant)
     upserted = []
+    rows = []
 
     for item in items:
         if not isinstance(item, dict):
@@ -124,14 +169,10 @@ def upsert_fc_cache_from_payload(payload, *, tenant=None):
         if tenant_id:
             create_defaults["tenant_id"] = tenant_id
 
-        FarmCalendarResourceCache.objects.update_or_create(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            defaults=defaults,
-            create_defaults=create_defaults,
-        )
+        rows.append((resource_type, resource_id, defaults, create_defaults))
         upserted.append((resource_type, resource_id))
 
+    _upsert_cache_rows(rows)
     return upserted
 
 
@@ -169,8 +210,7 @@ def _get_fc_access_token(timeout=10):
 
 
 def sync_farmcalendar_catalog(timeout=10):
-    """
-    Pull Farm and FarmParcels from FC and upsert the GK-side cache rows.
+    """Pull Farm and FarmParcels from FC and upsert the GK-side cache rows.
 
     Farms and parcels that FC returns are added to the cache or made active
     again. Those it no longer returns are deactivated in the cache, and so are
@@ -195,6 +235,7 @@ def sync_farmcalendar_catalog(timeout=10):
 
     seen_farms = set()
     seen_parcels = set()
+    rows = []
 
     for farm in farms:
         raw_id = farm.get("id") or farm.get("@id")
@@ -203,17 +244,8 @@ def sync_farmcalendar_catalog(timeout=10):
             continue
         seen_farms.add(farm_id)
 
-        FarmCalendarResourceCache.objects.update_or_create(
-            resource_type="farm",
-            resource_id=farm_id,
-            defaults={
-                "name": _extract_name(farm),
-                "farm_id": farm_id,
-                "payload": farm,
-                "status": 1,
-                "deleted_at": None,
-            },
-        )
+        values = {"name": _extract_name(farm), "farm_id": farm_id, "payload": farm, "status": 1, "deleted_at": None}
+        rows.append(("farm", farm_id, values, values))
 
     for parcel in parcels:
         raw_id = parcel.get("id") or parcel.get("@id")
@@ -229,17 +261,10 @@ def sync_farmcalendar_catalog(timeout=10):
         farm_id = _safe_uuid_from_urn_or_id(raw_farm_id)
 
         seen_parcels.add(parcel_id)
-        FarmCalendarResourceCache.objects.update_or_create(
-            resource_type="parcel",
-            resource_id=parcel_id,
-            defaults={
-                "name": _extract_name(parcel),
-                "farm_id": farm_id,
-                "payload": parcel,
-                "status": 1,
-                "deleted_at": None,
-            },
-        )
+        values = {"name": _extract_name(parcel), "farm_id": farm_id, "payload": parcel, "status": 1, "deleted_at": None}
+        rows.append(("parcel", parcel_id, values, values))
+
+    _upsert_cache_rows(rows)
 
     # Soft-deactivate missing cache rows to keep the mirror aligned.
     now = datetime.now(timezone.utc)
@@ -304,8 +329,8 @@ def is_fc_catalog_stale(ttl_seconds=FC_CATALOG_DEFAULT_TTL_SECONDS):
 
 
 def ensure_farmcalendar_catalog_fresh(ttl_seconds=FC_CATALOG_DEFAULT_TTL_SECONDS, timeout=10):
-    """
-    Syncs the catalogue if it is stale, holding a cache lock so only one sync runs at a time.
+    """Syncs the catalogue if it is stale, holding a cache lock so only one sync runs at a time.
+
     Returns whether it synced or why it skipped ("fresh" or "locked"), and the sync result.
     """
     if not is_fc_catalog_stale(ttl_seconds=ttl_seconds):

@@ -25,8 +25,8 @@ from aegis.services.entitlement_service import resolve_service_entitlements_for_
 from aegis.services.fc_catalog_sync import upsert_fc_cache_from_payload
 from aegis.services.farm_provisioning import load_temporary_farm_profiles
 from aegis.services.upstream_security import UpstreamPolicyError, validate_allowed_upstream
+from aegis.services.fc_scope import has_service_wide_action
 from aegis.views.api.service_registry_views import (
-    _has_fc_service_wide_action,
     _endpoint_matches,
     select_matching_service,
 )
@@ -554,7 +554,7 @@ class FarmCalendarServiceWideActionTests(SimpleTestCase):
             "unrestricted": False,
         }
 
-        self.assertTrue(_has_fc_service_wide_action(entitlement, "add"))
+        self.assertTrue(has_service_wide_action(entitlement, "add"))
 
     def test_scoped_role_does_not_get_service_wide_action_from_flattened_actions(self):
         entitlement = {
@@ -564,7 +564,7 @@ class FarmCalendarServiceWideActionTests(SimpleTestCase):
             "unrestricted": False,
         }
 
-        self.assertFalse(_has_fc_service_wide_action(entitlement, "view"))
+        self.assertFalse(has_service_wide_action(entitlement, "view"))
 
 
 class EndpointMatchesTests(SimpleTestCase):

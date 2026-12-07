@@ -14,10 +14,10 @@ class UpstreamPolicyError(ValueError):
 
 
 def normalize_upstream_base_url(value: str) -> str:
-    """
-    Returns the URL as scheme://host:port/, with scheme and host in lower case.
-    Raises UpstreamPolicyError unless it is an HTTP(S) origin with a host, an explicit port and the
-    path '/', and no credentials, query or fragment.
+    """Returns the URL as scheme://host:port/, with scheme and host in lower case.
+
+    Raises UpstreamPolicyError unless it is an HTTP(S) origin with a host, an explicit port and the path '/', and no
+    credentials, query or fragment.
     """
     if not isinstance(value, str) or not value.strip():
         raise UpstreamPolicyError("Base URL must be a non-empty string.")
@@ -61,10 +61,10 @@ def _resolved_addresses(hostname: str, port: int) -> tuple[ipaddress.IPv4Address
 
 
 def validate_allowed_upstream(value: str) -> str:
-    """
-    Returns the normalised base URL if GATEKEEPER_ALLOWED_UPSTREAMS lists it, else raises
-    UpstreamPolicyError. Also refuses HTTP unless GATEKEEPER_ALLOW_HTTP_UPSTREAMS is on, and hosts
-    that resolve to non-public addresses unless GATEKEEPER_ALLOW_PRIVATE_UPSTREAMS is on.
+    """Returns the normalised base URL if GATEKEEPER_ALLOWED_UPSTREAMS lists it, else raises UpstreamPolicyError.
+
+    Also refuses HTTP unless GATEKEEPER_ALLOW_HTTP_UPSTREAMS is on, and hosts that resolve to non-public addresses
+    unless GATEKEEPER_ALLOW_PRIVATE_UPSTREAMS is on.
     """
     canonical_url = normalize_upstream_base_url(value)
 

@@ -32,9 +32,9 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        """
-        Runs one sync (see sync_farmcalendar_catalog) and prints the counts. With --watch it syncs every
-        --interval seconds until stopped, printing failures and carrying on.
+        """Runs one sync (see sync_farmcalendar_catalog) and prints the counts.
+
+        With --watch it syncs every --interval seconds until stopped, printing failures and carrying on.
         """
         interval = max(1, int(options["interval"]))
         timeout = max(1, int(options["timeout"]))

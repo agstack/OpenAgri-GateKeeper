@@ -128,8 +128,8 @@ def _rectangle_wkt(latitude, longitude, area_hectares):
 
 
 def build_temporary_farm_payloads(user):
-    """
-    Picks a random profile and builds the Farm Calendar farm and parcel request bodies for the user.
+    """Picks a random profile and builds the Farm Calendar farm and parcel request bodies for the user.
+
     Returns (profile, farm payload, parcel payload); the parcel's area is given in square metres.
     """
     profile = secrets.choice(load_temporary_farm_profiles())

@@ -26,8 +26,7 @@ def sign_in_accounts():
 
 
 def find_sign_in_account(identifier, queryset=None):
-    """
-    The one account a sign-in name (username or email) refers to, or None.
+    """The one account a sign-in name (username or email) refers to, or None.
 
     One person's username can equal another person's email (older accounts, or an email-shaped
     username). Picking a single account by a fixed preference, rather than refusing when two rows
@@ -50,8 +49,7 @@ def find_sign_in_account(identifier, queryset=None):
 
 
 def check_sign_in(user, password):
-    """
-    The user if the password is theirs and the account may sign in, otherwise None.
+    """The user if the password is theirs and the account may sign in, otherwise None.
 
     Hashes the password exactly once whatever the outcome, so an unknown or disabled account is
     refused in the same time as a wrong password and the timing does not reveal which accounts exist.
@@ -67,8 +65,8 @@ def check_sign_in(user, password):
 
 
 class EmailOrUsernameModelBackend(ModelBackend):
-    """
-    Authenticate against either the username field or the email field.
+    """Authenticate against either the username field or the email field.
+
     This keeps Django admin and the site login consistent with GK's API login.
     """
 

@@ -8,9 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 def match_endpoint(requested_endpoint, stored_endpoint):
-    """
-    Matches the requested endpoint against a registered endpoint with dynamic path variables.
-    """
+    """Matches the requested endpoint against a registered endpoint with dynamic path variables."""
     # Strip leading and trailing slashes for consistent matching
     requested_endpoint = requested_endpoint.strip("/")
     stored_endpoint = stored_endpoint.strip("/")
@@ -29,8 +27,8 @@ def match_endpoint(requested_endpoint, stored_endpoint):
 
 
 def check_service_health(base_url):
-    """
-    Pings a service's health endpoint to check if it's operational.
+    """Pings a service's health endpoint to check if it's operational.
+
     If no health endpoint is available or the request fails, assume the service is reachable.
     """
     health_url = f"{base_url}/health"

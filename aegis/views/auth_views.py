@@ -48,10 +48,10 @@ class LoginView(FormView):
         return self.render_to_response(context)
 
     def post(self, request, *args, **kwargs):
-        """
-        Signs in and redirects to ``next`` with access_token and refresh_token added to its query string.
-        Without ``next`` it only redirects to the home page; FarmCalendar or IrrigationManagement as
-        ``next`` mean that service's post_auth URL. Failures and lockouts show the form with an error.
+        """Signs in and redirects to ``next`` with access_token and refresh_token added to its query string.
+
+        Without ``next`` it only redirects to the home page; FarmCalendar or IrrigationManagement as ``next`` mean that
+        service's post_auth URL. Failures and lockouts show the form with an error.
         """
         next_url = request.POST.get("next") or request.GET.get("next", "")
 
@@ -139,8 +139,8 @@ class RegisterView(FormView):
         return context
 
     def form_valid(self, form):
-        """
-        Registers the account (see register_user) and redirects to the sign-in page, passing ``next`` on.
+        """Registers the account (see register_user) and redirects to the sign-in page, passing ``next`` on.
+
         Shows the form again if registration fails; warns if the sample farm could not be created.
         """
         try:

@@ -23,8 +23,8 @@ class ActivePageManager(models.Manager):
 
 
 class BaseModel(models.Model):
-    """
-    Abstract base with status (1 active, 0 inactive, 2 soft-deleted) and timestamps.
+    """Abstract base with status (1 active, 0 inactive, 2 soft-deleted) and timestamps.
+
     `objects` returns every row, `active_objects` only active ones.
     """
     STATUS_CHOICES = [
@@ -52,8 +52,8 @@ class BaseModel(models.Model):
 
 
 class Tenant(BaseModel):
-    """
-    Shared-deployment tenant boundary.
+    """Shared-deployment tenant boundary.
+
     One SIP organisation maps to one tenant.
     """
 
@@ -72,8 +72,8 @@ class Tenant(BaseModel):
         return f"{self.code} - {self.name}"
 
     def soft_delete(self):
-        """
-        Marks the tenant deleted (status 2) and prefixes its code, slug and name so they can be reused.
+        """Marks the tenant deleted (status 2) and prefixes its code, slug and name so they can be reused.
+
         Does nothing when the tenant is already deleted that way.
         """
         if self.status == 2 and str(self.code).startswith("deleted__"):
@@ -109,8 +109,8 @@ class RequestLog(models.Model):
 
 
 class DefaultAuthUserExtend(AbstractUser, BaseModel):
-    """
-    A user account: Django's user plus its tenant (organisation), tenant-admin and read-only flags.
+    """A user account: Django's user plus its tenant (organisation), tenant-admin and read-only flags.
+
     Email addresses are unique. Platform admins are superusers.
     """
     SERVICE_NAME_CHOICES = [
@@ -168,8 +168,8 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
         return f"{suffix}{local}@{domain}"
 
     def soft_delete(self):
-        """
-        Marks the account deleted (status 2), deactivates it and removes staff and tenant-admin rights.
+        """Marks the account deleted (status 2), deactivates it and removes staff and tenant-admin rights.
+
         Renames the username and email so both can be used again; does nothing if already done.
         """
         if (
@@ -189,8 +189,8 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
 
 
 class RegisteredService(BaseModel):
-    """
-    One endpoint a service registered: its base URL, endpoint path and allowed methods.
+    """One endpoint a service registered: its base URL, endpoint path and allowed methods.
+
     The proxy at /api/proxy/<service>/<path> forwards matching requests to base_url plus endpoint.
     """
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
@@ -275,10 +275,9 @@ class GroupCustomPermissions(BaseModel):
 
 
 class BlacklistedRefresh(BaseModel):
-    """
-    A refresh token that has been 'logged out'.
-    Any access token minted from this refresh will carry rjti=<this JTI>
-    and must be rejected by authentication.
+    """A refresh token that has been 'logged out'.
+
+    Any access token minted from this refresh will carry rjti=<this JTI> and must be rejected by authentication.
     """
     id = models.AutoField(
         primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
@@ -309,9 +308,7 @@ class BlacklistedRefresh(BaseModel):
 
 
 class BlacklistedAccess(BaseModel):
-    """
-    A specific access token that should be rejected immediately.
-    """
+    """A specific access token that should be rejected immediately."""
     id = models.AutoField(
         primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
         blank=False, null=False, verbose_name='ID'
@@ -340,9 +337,7 @@ class BlacklistedAccess(BaseModel):
 
 
 class ServiceMaster(BaseModel):
-    """
-    Normalised list of services (one row per service).
-    """
+    """Normalised list of services (one row per service)."""
     service_code = models.CharField(max_length=50, unique=True)
     service_name = models.CharField(max_length=100, unique=True)
     service_description = models.TextField(blank=True, null=True)
@@ -357,8 +352,8 @@ class ServiceMaster(BaseModel):
         return f"{self.service_name} ({self.service_code})"
 
     def soft_delete(self):
-        """
-        Marks the service deleted (status 2) and prefixes its code and name so they can be reused.
+        """Marks the service deleted (status 2) and prefixes its code and name so they can be reused.
+
         Does nothing when the service is already deleted that way.
         """
         if self.status == 2 and str(self.service_code).startswith("deleted__"):
@@ -375,8 +370,8 @@ class ServiceMaster(BaseModel):
 
 
 class GroupServiceAccess(BaseModel):
-    """
-    One row means: this Group can access this Service.
+    """One row means: this Group can access this Service.
+
     Keep it minimal (no per-action scopes for now).
     """
     tenant = models.ForeignKey('Tenant', on_delete=models.SET_NULL, null=True, blank=True, related_name='group_service_links')
@@ -394,8 +389,8 @@ class GroupServiceAccess(BaseModel):
 
 
 class ServiceRole(BaseModel):
-    """
-    DB-backed role definition for a service.
+    """DB-backed role definition for a service.
+
     A role maps to a set of service permissions/actions.
     """
     tenant = models.ForeignKey(
@@ -421,8 +416,8 @@ class ServiceRole(BaseModel):
 
 
 class ServiceScopeAssignment(BaseModel):
-    """
-    Scoped service permissions for either a user or a group.
+    """Scoped service permissions for either a user or a group.
+
     Scope IDs are external resource IDs (e.g. FC farm/parcel UUIDs).
     """
     SCOPE_TYPE_CHOICES = (
@@ -486,9 +481,7 @@ class ServiceScopeAssignment(BaseModel):
 
 
 class FarmCalendarResourceCache(BaseModel):
-    """
-    Local cache of FarmCalendar resources used by GK assignment UIs.
-    """
+    """Local cache of FarmCalendar resources used by GK assignment UIs."""
     RESOURCE_TYPE_CHOICES = (
         ("farm", "farm"),
         ("parcel", "parcel"),
