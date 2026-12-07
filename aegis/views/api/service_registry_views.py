@@ -401,28 +401,55 @@ def _has_fc_service_wide_action(fc_entitlement, action: Optional[str]) -> bool:
     return action in actions and bool(roles.intersection({"admin", "tenant_admin"}))
 
 
-def _resource_maps() -> tuple[dict[str, Optional[str]], dict[str, Optional[str]], dict[str, Optional[str]]]:
+# Above this many ids, reading the whole active cache once is cheaper than a long IN list.
+RESOURCE_MAP_MAX_IDS = 1000
+
+
+def _as_uuids(ids) -> set[uuid.UUID]:
+    """The ids that are UUIDs; anything else can't be in the FarmCalendar cache."""
+    wanted: set[uuid.UUID] = set()
+    for value in ids:
+        try:
+            wanted.add(uuid.UUID(str(value)))
+        except (TypeError, ValueError):
+            continue
+    return wanted
+
+
+def _resource_maps(ids) -> tuple[dict[str, Optional[str]], dict[str, Optional[str]], dict[str, Optional[str]]]:
     """
-    Read the active farms and parcels of the FarmCalendar cache once and return
-    (parcel -> farm, farm -> tenant, parcel -> tenant).
+    Read the FarmCalendar cache rows the scope checks need and return
+    (parcel -> farm, farm -> tenant, parcel -> tenant): the active farms and parcels among ``ids``
+    (the farm and parcel ids of an answer or a write) and the farms those parcels belong to.
     """
     parcel_to_farm: dict[str, Optional[str]] = {}
     farm_tenants: dict[str, Optional[str]] = {}
     parcel_tenants: dict[str, Optional[str]] = {}
-    for resource_type, resource_id, farm_id, tenant_id in (
-        FarmCalendarResourceCache.objects.filter(
-            status=1,
-            resource_type__in=("farm", "parcel"),
-        ).values_list("resource_type", "resource_id", "farm_id", "tenant_id")
-    ):
-        if resource_id is None:
-            continue
-        normalized_tenant = str(tenant_id) if tenant_id else None
-        if resource_type == "farm":
-            farm_tenants[str(resource_id)] = normalized_tenant
-        elif resource_type == "parcel":
-            parcel_to_farm[str(resource_id)] = str(farm_id) if farm_id else None
-            parcel_tenants[str(resource_id)] = normalized_tenant
+    wanted = _as_uuids(ids)
+    if not wanted:
+        return parcel_to_farm, farm_tenants, parcel_tenants
+
+    active = FarmCalendarResourceCache.objects.filter(status=1, resource_type__in=("farm", "parcel"))
+    read_all = len(wanted) > RESOURCE_MAP_MAX_IDS
+
+    def add_rows(rows) -> None:
+        for resource_type, resource_id, farm_id, tenant_id in rows.values_list(
+            "resource_type", "resource_id", "farm_id", "tenant_id"
+        ):
+            if resource_id is None:
+                continue
+            normalized_tenant = str(tenant_id) if tenant_id else None
+            if resource_type == "farm":
+                farm_tenants[str(resource_id)] = normalized_tenant
+            elif resource_type == "parcel":
+                parcel_to_farm[str(resource_id)] = str(farm_id) if farm_id else None
+                parcel_tenants[str(resource_id)] = normalized_tenant
+
+    add_rows(active if read_all else active.filter(resource_id__in=wanted))
+    if not read_all:
+        parent_farms = _as_uuids(farm for farm in parcel_to_farm.values() if farm and farm not in farm_tenants)
+        if parent_farms:
+            add_rows(active.filter(resource_type="farm", resource_id__in=parent_farms))
     return parcel_to_farm, farm_tenants, parcel_tenants
 
 
@@ -521,7 +548,9 @@ def _item_allowed_for_fc(
 
 
 def _filter_fc_payload(data, allowed_farms: set[str], allowed_parcels: set[str], tenant_id: Optional[str]) -> tuple[object, bool]:
-    parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps()
+    # Every farm and parcel id anywhere in the answer, so the maps cover each id the checks below look up.
+    payload_farms, payload_parcels = _collect_scope_targets(data)
+    parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps(payload_farms | payload_parcels)
 
     if isinstance(data, list):
         filtered = [
@@ -1144,7 +1173,7 @@ class NewReverseProxyAPIView(APIView):
                                 status=403,
                             )
                         target_farms, target_parcels = write_targets
-                        parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps()
+                        parcel_to_farm, farm_tenants, parcel_tenants = _resource_maps(target_farms | target_parcels)
                         tenant_id = str(request.user.tenant_id) if getattr(request.user, "tenant_id", None) else None
                         # Bind the scope check to the required action: only scopes
                         # that grant THIS action count as allowed for this write.
