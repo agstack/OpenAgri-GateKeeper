@@ -3,7 +3,7 @@ certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 crispy-bootstrap4==2026.2
-cryptography==50.0.1
+cryptography==51.0.1
 dj-database-url==3.1.2
 Django==6.1.4
 django-cors-headers==4.9.0
@@ -21,7 +21,7 @@ oauthlib==4.0.1
 packaging==26.4
 pycparser==3.12
 PyJWT==2.15.1
-python-dateutil==2.9.0.post0
+python-dateutil==4.0.0
 python-dotenv==1.2.4
 pytz==2026.6
 PyYAML==6.0.4
