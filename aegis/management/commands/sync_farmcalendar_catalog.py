@@ -1,3 +1,5 @@
+"""Management command sync_farmcalendar_catalog: syncs Farm Calendar's farms and parcels."""
+
 import time
 
 from django.core.management.base import BaseCommand
@@ -6,9 +8,11 @@ from aegis.services.fc_catalog_sync import sync_farmcalendar_catalog
 
 
 class Command(BaseCommand):
+    """Syncs Farm Calendar's farms and parcels into GateKeeper's cache once, or repeatedly with --watch."""
     help = "Sync Farm and FarmParcels catalog from FarmCalendar into GK cache."
 
     def add_arguments(self, parser):
+        """Adds --interval, --watch and --timeout."""
         parser.add_argument(
             "--interval",
             type=int,
@@ -28,6 +32,10 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        """Runs one sync (see sync_farmcalendar_catalog) and prints the counts.
+
+        With --watch it syncs every --interval seconds until stopped, printing failures and carrying on.
+        """
         interval = max(1, int(options["interval"]))
         timeout = max(1, int(options["timeout"]))
         watch = bool(options["watch"])

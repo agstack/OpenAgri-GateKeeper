@@ -1,5 +1,4 @@
-"""
-ASGI config for gatekeeper project.
+"""ASGI config for gatekeeper project.
 
 It exposes the ASGI callable as a module-level variable named ``application``.
 

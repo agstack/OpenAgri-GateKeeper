@@ -1,5 +1,4 @@
-"""
-WSGI config for gatekeeper project.
+"""WSGI config for gatekeeper project.
 
 It exposes the WSGI callable as a module-level variable named ``application``.
 

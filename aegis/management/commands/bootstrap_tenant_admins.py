@@ -1,12 +1,16 @@
+"""Management command bootstrap_tenant_admins: creates or updates tenant admins listed in a CSV file."""
+
 from django.core.management.base import BaseCommand, CommandError
 
 from aegis.services.tenant_admins import create_or_update_tenant_admin, load_tenant_admin_rows
 
 
 class Command(BaseCommand):
+    """Creates or updates one tenant admin per row of a CSV file."""
     help = "Create or update tenant admin users in bulk from a CSV file."
 
     def add_arguments(self, parser):
+        """Adds the required --csv file path and the --dry-run flag."""
         parser.add_argument(
             "--csv",
             dest="csv_path",
@@ -20,6 +24,10 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        """
+        Creates or updates the tenant admin of each CSV row, stopping with an error that names the first
+        row that fails. With --dry-run it only prints the rows.
+        """
         csv_path = options["csv_path"]
         dry_run = bool(options.get("dry_run"))
 

@@ -1,6 +1,8 @@
 # gatekeeper/settings.py
+"""Django settings for GateKeeper, read from environment variables (and a .env file, if present)."""
 
 import dj_database_url
+import json
 import os
 import re
 
@@ -33,6 +35,59 @@ JWT_ACCESS_TOKEN_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "60"))
 JWT_REFRESH_TOKEN_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "30"))
 LOGIN_THROTTLE_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_ATTEMPTS", "5"))
 LOGIN_THROTTLE_WINDOW_SECONDS = int(os.getenv("LOGIN_THROTTLE_WINDOW_SECONDS", "600"))
+# Failed sign-ins are counted per username and address (LOGIN_THROTTLE_ATTEMPTS, the normal
+# lockout), per username from any address, and per address over all usernames (password
+# spraying). The wider limits are higher so one person cannot easily lock out another.
+LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS", "20"))
+LOGIN_THROTTLE_IP_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IP_ATTEMPTS", "50"))
+# How many reverse proxies in front of GateKeeper add to X-Forwarded-For (1 for Traefik alone).
+# The client address is read that many entries from the right; entries further left are written
+# by the client and never trusted. 0 uses the socket address. Also used by DRF's throttles.
+GATEKEEPER_TRUSTED_PROXY_COUNT = max(0, int(os.getenv("GATEKEEPER_TRUSTED_PROXY_COUNT", "1")))
+# Refresh-token rotation: each refresh returns a new refresh token and blacklists the old one.
+# Turn on only where the dashboard version that keeps rotated refresh tokens is deployed;
+# older dashboards ignore the new token and would be signed out after their first refresh.
+JWT_ROTATE_REFRESH_TOKENS = _env_flag("JWT_ROTATE_REFRESH_TOKENS")
+# Largest request body GateKeeper accepts (and so forwards to a service), in megabytes.
+# Larger uploads get a JSON 413 answer. The User Dashboard checks the same limit (MAX_UPLOAD_MB).
+GATEKEEPER_MAX_UPLOAD_MB = float(os.getenv("GATEKEEPER_MAX_UPLOAD_MB", "10"))
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(GATEKEEPER_MAX_UPLOAD_MB * 1024 * 1024)
+# How long the proxy waits for a service, in seconds: to connect, and between two pieces of its
+# answer (not for the whole answer, so long downloads still finish). The services run next to
+# GateKeeper, so one that can't accept a connection within a few seconds is down.
+GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT", "5")))
+GATEKEEPER_UPSTREAM_READ_TIMEOUT = max(1.0, float(os.getenv("GATEKEEPER_UPSTREAM_READ_TIMEOUT", "120")))
+# Registered service name (as in /api/proxy/<name>/...) -> service code in the entitlement
+# table (ServiceMaster). The proxy checks each request's action (view/add/edit/delete) against
+# the user's entitlement for that code. Services not listed here, or whose code is not in the
+# entitlement table, are not checked this way. FarmCalendar has its own, scope-aware check.
+GATEKEEPER_SERVICE_CODE_MAP = {
+    "weather_data": "WD",
+    "irrigation": "IRM",
+    "pdm": "PDM",
+    "reporting": "RP",
+}
+if os.getenv("GATEKEEPER_SERVICE_CODE_MAP"):
+    GATEKEEPER_SERVICE_CODE_MAP = json.loads(os.environ["GATEKEEPER_SERVICE_CODE_MAP"])
+# New account registrations allowed per client address. Every attempt counts, refused ones too.
+GATEKEEPER_REGISTRATION_RATE = os.getenv("GATEKEEPER_REGISTRATION_RATE", "10/hour")
+# Request rates for signing in and renewing a session, as "<number>/<second|minute|hour|day>".
+# Each has its own count instead of the shared anonymous rate (100/hour per address), under which
+# session renewals used up sign-ins and people behind one address (an event, an office) locked
+# each other out. See aegis/throttles.py.
+# - Sign-in requests (api/login/) per client address. Wrong passwords are also limited by the
+#   lockout above (LOGIN_THROTTLE_*), so this only has to stop floods.
+GATEKEEPER_LOGIN_RATE = os.getenv("GATEKEEPER_LOGIN_RATE", "60/minute")
+# - Session renewals (api/token/refresh/) per account, read from the refresh token, wherever they
+#   come from. The dashboard renews about once per access-token lifetime (JWT_ACCESS_TOKEN_MINUTES),
+#   once for all its tabs; the rate leaves room for several devices or people on a shared account.
+GATEKEEPER_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_TOKEN_REFRESH_RATE", "120/hour")
+# - Session renewals whose refresh token is not genuine (malformed, expired, signed with another
+#   key), per client address. Those people have to sign in again anyway.
+GATEKEEPER_INVALID_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_INVALID_TOKEN_REFRESH_RATE", "300/hour")
+# - Requests per signed-in account, over all services and the proxy. Every person on a shared
+#   account (reviewers, an event) counts towards the same total, so raise it where one is handed out.
+GATEKEEPER_USER_RATE = os.getenv("GATEKEEPER_USER_RATE", "10000/day")
 GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
     value.strip()
     for value in os.getenv("GK_ALLOWED_UPSTREAMS", "").split(",")
@@ -40,9 +95,14 @@ GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
 )
 GATEKEEPER_ALLOW_PRIVATE_UPSTREAMS = _env_flag("GK_ALLOW_PRIVATE_UPSTREAMS")
 GATEKEEPER_ALLOW_HTTP_UPSTREAMS = _env_flag("GK_ALLOW_HTTP_UPSTREAMS")
+# On unless switched off. Off where accounts are handed out rather than made by people themselves:
+# the register page and api/register/ then refuse, and the sign-in page has no "Register" link.
+GATEKEEPER_ALLOW_REGISTRATION = _env_flag("GK_ALLOW_REGISTRATION", default=True)
+# A short message from the person running the installation (maintenance, say), shown to everyone signed in.
+GATEKEEPER_OPERATOR_MESSAGE = os.getenv("GK_OPERATOR_MESSAGE", "").strip()
+# Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",
-    default=True,
 )
 GATEKEEPER_FARM_PROVISION_TIMEOUT_SECONDS = max(
     1,
@@ -56,6 +116,8 @@ _DEFAULT_READ_ONLY_POST_ALLOWLIST = (
     "pdm:api/v1/fuzzy-risk/calculate/",
     "pdm:api/v1/fuzzy-risk/forecast/",
     "pdm:api/v1/fuzzy-risk/fc/forecast/",
+    # The same risk for a past period, from recorded weather; stores nothing.
+    "pdm:api/v1/fuzzy-risk/fc/historical/",
     "weather_data:api/v1/history/hourly/",
     "weather_data:api/v1/history/daily/",
     "reporting:api/v1/openagri-report/irrigation-report/",
@@ -93,18 +155,19 @@ INTERNAL_GK_URL = os.getenv('INTERNAL_GK_URL', 'http://gatekeeper:8001/')
 
 # Default DEBUG to False
 DEBUG = _env_flag('DJANGO_DEBUG')
-# DEBUG = 'DJANGO_DEBUG' in os.environ and os.getenv('DJANGO_DEBUG', '').strip().lower() in ('true', '1', 't')
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
-EXTRA_ALLOWED_HOSTS = os.environ.get('EXTRA_ALLOWED_HOSTS', '')
-
-if EXTRA_ALLOWED_HOSTS:
-    EXTRA_ALLOWED_HOSTS = [host.strip() for host in EXTRA_ALLOWED_HOSTS.split(',') if host.strip()]
-    ALLOWED_HOSTS.extend(EXTRA_ALLOWED_HOSTS)
+# Extra host names, comma-separated; read once here and used for the CSRF origins below too.
+_extra_hosts = [host.strip() for host in os.environ.get('EXTRA_ALLOWED_HOSTS', '').split(',') if host.strip()]
+ALLOWED_HOSTS.extend(_extra_hosts)
 
 ALLOWED_HOSTS = list(dict.fromkeys(ALLOWED_HOSTS))
 
 def generate_csrf_trusted_origins(base_domains):
+    """
+    CSRF trusted origins for the given domains: local hosts over http and https, and over http on ports
+    8001-8006; other domains over https, with their subdomains. Duplicates are dropped.
+    """
     origins = []
     dev_ports = ["8001", "8002", "8003", "8004", "8005", "8006"]
     for base in base_domains:
@@ -120,8 +183,7 @@ def generate_csrf_trusted_origins(base_domains):
             # Local dev: accept http/https and common ports
             origins.append(f"http://{base}")
             origins.append(f"https://{base}")
-            for port in dev_ports:
-                origins.append(f"http://{base}:{port}")
+            origins.extend(f"http://{base}:{port}" for port in dev_ports)
         else:
             # Public base: allow exact and wildcard subdomains
             origins.append(f"https://{base}")
@@ -136,9 +198,6 @@ def generate_csrf_trusted_origins(base_domains):
             deduped.append(o)
     return deduped
 
-
-_extra_hosts_raw = os.getenv("EXTRA_ALLOWED_HOSTS", "")
-_extra_hosts = [h.strip() for h in _extra_hosts_raw.split(",") if h.strip()]
 
 BASE_DOMAINS = ["localhost", "127.0.0.1", "[::1]"]
 for h in _extra_hosts:
@@ -187,7 +246,9 @@ for base in BASE_DOMAINS:
 # De-duplicate (preserve order)
 CORS_ALLOWED_ORIGIN_REGEXES = list(dict.fromkeys(CORS_ALLOWED_ORIGIN_REGEXES))
 
-CORS_ALLOW_CREDENTIALS = True
+# The dashboard sends bearer tokens, not cookies, so it does not need credentialed CORS.
+# Kept on by default for other clients; set GATEKEEPER_CORS_ALLOW_CREDENTIALS=false if none need it.
+CORS_ALLOW_CREDENTIALS = _env_flag("GATEKEEPER_CORS_ALLOW_CREDENTIALS", True)
 
 CORS_ALLOW_HEADERS = ["authorization", "content-type", "x-csrftoken"]
 CORS_ALLOW_METHODS = ["GET", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"]
@@ -360,24 +421,11 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Custom user model replacing the default Django user model.
 AUTH_USER_MODEL = 'aegis.DefaultAuthUserExtend'
 
-DJANGO_PORT = os.getenv('DJANGO_PORT', '8001')
-
-
-# same with this data, also cames in the service announcement
-# in the service registration endpoint
-REVERSE_PROXY_MAPPING = {
-    'FarmActivities': 'FarmCalendar',
-    'FarmActivityTypes': 'FarmCalendar',
-    'FarmAssets': 'FarmCalendar',
-    'FarmPlants': 'FarmCalendar',
-    'WeeklyWeatherForecast': 'WeatherService',
-}
-
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=JWT_ACCESS_TOKEN_MINUTES),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=JWT_REFRESH_TOKEN_DAYS),
-    'ROTATE_REFRESH_TOKENS': False,
-    # 'BLACKLIST_AFTER_ROTATION': True, # Don't need this as refresh token rotation is false
+    'ROTATE_REFRESH_TOKENS': JWT_ROTATE_REFRESH_TOKENS,
+    'BLACKLIST_AFTER_ROTATION': JWT_ROTATE_REFRESH_TOKENS,
     'UPDATE_LAST_LOGIN': True,
 
     'ALGORITHM': JWT_ALG,
@@ -397,9 +445,7 @@ SIMPLE_JWT = {
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        # 'rest_framework_simplejwt.authentication.JWTAuthentication',
         'aegis.authentication.JWTAuthenticationWithDenylist',
-        # 'oauth2_provider.contrib.rest_framework.OAuth2Authentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -409,21 +455,27 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.AnonRateThrottle'
     ],
     'DEFAULT_THROTTLE_RATES': {
-        'user': '10000/day',
-        'anon': '100/hour'
-    }
+        'user': GATEKEEPER_USER_RATE,
+        'anon': '100/hour',
+        'register': GATEKEEPER_REGISTRATION_RATE,
+        'login': GATEKEEPER_LOGIN_RATE,
+        'token_refresh': GATEKEEPER_TOKEN_REFRESH_RATE,
+        'token_refresh_invalid': GATEKEEPER_INVALID_TOKEN_REFRESH_RATE,
+    },
+    # Read the client address the same way as the sign-in lockout (see GATEKEEPER_TRUSTED_PROXY_COUNT).
+    'NUM_PROXIES': GATEKEEPER_TRUSTED_PROXY_COUNT,
 }
 
-# OAUTH2_PROVIDER = {
-#     'ACCESS_TOKEN_EXPIRE_SECONDS': 36000,
-#     'REFRESH_TOKEN_EXPIRE_SECONDS': 864000,
-#
-#     'SCOPES': {
-#         'read': 'Read scope',
-#         'write': 'Write scope',
-#         'groups': 'Access to your groups',
-#     }
-# }
+# 'default' stays in memory: DRF's request throttles use it on every call. Sign-in lockout
+# counts use 'security', a database table, so they survive restarts and are shared by every
+# GateKeeper process and replica. The table is created by `manage.py createcachetable`.
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'security': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'gatekeeper_security_cache',
+    },
+}
 
 LOGGING = {
     'version': 1,
@@ -464,8 +516,5 @@ LOGGING = {
         },
     },
 }
-
-FARM_CALENDAR = os.getenv('FARM_CALENDAR')
-IRM = os.getenv('IRM')
 
 GATEKEEPER_URL = os.getenv('GATEKEEPER_URL')

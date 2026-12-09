@@ -1,3 +1,4 @@
+import math
 import re
 
 from unittest.mock import Mock, patch
@@ -24,8 +25,8 @@ from aegis.services.entitlement_service import resolve_service_entitlements_for_
 from aegis.services.fc_catalog_sync import upsert_fc_cache_from_payload
 from aegis.services.farm_provisioning import load_temporary_farm_profiles
 from aegis.services.upstream_security import UpstreamPolicyError, validate_allowed_upstream
+from aegis.services.fc_scope import has_service_wide_action
 from aegis.views.api.service_registry_views import (
-    _has_fc_service_wide_action,
     _endpoint_matches,
     select_matching_service,
 )
@@ -183,6 +184,37 @@ class TemporaryFarmProfileTests(SimpleTestCase):
             self.assertLessEqual(float(profile["latitude"]), 90)
             self.assertGreaterEqual(float(profile["longitude"]), -180)
             self.assertLessEqual(float(profile["longitude"]), 180)
+
+    def test_sample_parcel_area_is_in_square_metres_and_matches_its_boundary(self):
+        # Farm Calendar's parcel area is in square metres; the profiles give hectares.
+        from aegis.services.farm_provisioning import build_temporary_farm_payloads
+
+        profile = {
+            **load_temporary_farm_profiles()[0],
+            "area_hectares": 10.75,
+            "latitude": 39.6,
+            "longitude": 22.41,
+        }
+        user = Mock(first_name="Event", last_name="Farmer", username="event-farmer")
+        user.tenant.code = "sip-temp-abc123"
+        user.get_full_name.return_value = "Event Farmer"
+
+        with patch(
+            "aegis.services.farm_provisioning.load_temporary_farm_profiles",
+            return_value=[profile],
+        ):
+            _, _, parcel = build_temporary_farm_payloads(user)
+
+        self.assertEqual(parcel["area"], "107500.00")
+        wkt = parcel["hasGeometry"]["asWKT"]
+        corners = [
+            tuple(float(number) for number in point.split())
+            for point in wkt.removeprefix("POLYGON ((").removesuffix("))").split(", ")
+        ]
+        (west, south), (east, _), (_, north) = corners[0], corners[1], corners[2]
+        width = (east - west) * 111_320 * math.cos(math.radians(39.6))
+        height = (north - south) * 111_320
+        self.assertAlmostEqual(width * height, 107_500, delta=1_075)
 
 
 @override_settings(
@@ -522,7 +554,7 @@ class FarmCalendarServiceWideActionTests(SimpleTestCase):
             "unrestricted": False,
         }
 
-        self.assertTrue(_has_fc_service_wide_action(entitlement, "add"))
+        self.assertTrue(has_service_wide_action(entitlement, "add"))
 
     def test_scoped_role_does_not_get_service_wide_action_from_flattened_actions(self):
         entitlement = {
@@ -532,7 +564,7 @@ class FarmCalendarServiceWideActionTests(SimpleTestCase):
             "unrestricted": False,
         }
 
-        self.assertFalse(_has_fc_service_wide_action(entitlement, "view"))
+        self.assertFalse(has_service_wide_action(entitlement, "view"))
 
 
 class EndpointMatchesTests(SimpleTestCase):
@@ -1019,3 +1051,84 @@ class FarmCalendarCacheStampingTests(TestCase):
 
         row = FarmCalendarResourceCache.objects.get(resource_type="farm", resource_id=FARM_A)
         self.assertEqual(row.tenant_id, self.tenant_a.id)
+
+
+class HealthCheckTests(TestCase):
+    def test_health_check_answers_without_a_redirect(self):
+        response = self.client.get("/healthz")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ready"})
+
+    def test_other_paths_without_a_slash_still_get_one(self):
+        response = self.client.get("/api/whoami")
+
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/api/whoami/")
+
+    def test_database_errors_are_logged_not_shown(self):
+        broken = Mock()
+        broken.cursor.side_effect = RuntimeError("Access denied for user 'gk'@'10.0.0.5'")
+        with patch("gatekeeper.urls.connection", broken), self.assertLogs("gatekeeper.urls", level="ERROR"):
+            response = self.client.get("/healthz")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"status": "error"})
+
+
+class RegistrationSwitchTests(TestCase):
+    """GK_ALLOW_REGISTRATION off: no new accounts, through the API or GateKeeper's own register page."""
+
+    data = {
+        "first_name": "Closed",
+        "last_name": "Door",
+        "username": "closed-door",
+        "email": "closed-door@example.com",
+        "password": "temporary-pass-123",
+        "password_confirm": "temporary-pass-123",
+    }
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_api_registration_is_refused_when_switched_off(self):
+        response = self.client.post(reverse("api_register"), self.data, content_type="application/json")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Ask the administrator", response.json()["errors"]["__all__"][0])
+        self.assertFalse(get_user_model().objects.filter(username="closed-door").exists())
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_register_page_sends_people_to_sign_in_when_switched_off(self):
+        response = self.client.post(reverse("register"), self.data)
+
+        self.assertRedirects(response, reverse("login"), fetch_redirect_response=False)
+        self.assertFalse(get_user_model().objects.filter(username="closed-door").exists())
+
+    @override_settings(GATEKEEPER_ALLOW_REGISTRATION=False)
+    def test_sign_in_page_has_no_register_link_when_switched_off(self):
+        response = self.client.get(reverse("login"))
+
+        self.assertNotContains(response, reverse("register"))
+
+    def test_sign_in_page_keeps_the_register_link_by_default(self):
+        response = self.client.get(reverse("login"))
+
+        self.assertContains(response, reverse("register"))
+
+
+class InstalledServiceCodesTests(TestCase):
+    """/api/me offers only the services that have registered their endpoints in this installation."""
+
+    def test_nothing_registered_means_no_services(self):
+        from aegis.services.entitlement_service import installed_service_codes, only_installed
+        self.assertEqual(installed_service_codes(), set())
+        self.assertEqual(only_installed([{"code": "FC"}, {"code": "PDM"}]), [])
+
+    def test_registered_services_are_mapped_to_codes(self):
+        from aegis.models import RegisteredService
+        from aegis.services.entitlement_service import installed_service_codes, only_installed
+        RegisteredService.objects.create(base_url="http://farmcalendar:8002/", service_name="farmcalendar", endpoint="api/v1/Farms/", methods=["GET"])
+        RegisteredService.objects.create(base_url="http://pdm:8003/", service_name="pdm", endpoint="api/v1/pest/", methods=["GET"])
+        RegisteredService.objects.create(base_url="http://weathersrv:8004/", service_name="weather_data", endpoint="api/data/forecast5/", status=0, methods=["GET"])
+        self.assertEqual(installed_service_codes(), {"FC", "PDM"})
+        payload = [{"code": "FC"}, {"code": "PDM"}, {"code": "WD"}, {"code": "RP"}]
+        self.assertEqual([s["code"] for s in only_installed(payload)], ["FC", "PDM"])

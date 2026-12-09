@@ -206,7 +206,7 @@ Some unusual FC write endpoints may still need endpoint-specific target resoluti
 
 Use:
 
-- [gk_proxy_pentest.sh](/home/pranav/PyCharm/OpenAgri/GateKeeper/scripts/gk_proxy_pentest.sh)
+- [gk_proxy_pentest.sh](../scripts/gk_proxy_pentest.sh)
 
 That script:
 
@@ -224,17 +224,33 @@ That script:
 
 Manual UUID variables are optional overrides now. If you already know the exact target IDs you want to test, you can still export them before running the script.
 
+### Settings
+
+- `GK_BASE`: GateKeeper's API address, ending in `/api` (default `http://localhost:8001/api`).
+- `ALICE_USER`, `BOB_USER`, `CHARLIE_USER`: the three test accounts (default `alice`, `bob`, `sip_user1`).
+- `ADMIN_USER`: a platform admin, used to find farms and parcels the test accounts must not reach
+  (default `admin_test`).
+- `ALICE_PASS`, `BOB_PASS`, `CHARLIE_PASS`, `ADMIN_PASS`: the passwords. They have no default and the script
+  stops if one is missing; give them through the environment, never in a file in this repository.
+
 ### Default Usage
 
+From the repository folder; `read -rs` keeps the passwords off the screen and out of the shell history:
+
 ```bash
-cd /home/pranav/PyCharm/OpenAgri/GateKeeper
+export GK_BASE=https://gk.example.org/api
+read -rsp "Password of alice: " ALICE_PASS && export ALICE_PASS
+read -rsp "Password of bob: " BOB_PASS && export BOB_PASS
+read -rsp "Password of sip_user1: " CHARLIE_PASS && export CHARLIE_PASS
+read -rsp "Password of admin_test: " ADMIN_PASS && export ADMIN_PASS
 bash ./scripts/gk_proxy_pentest.sh
 ```
 
 ### With Write Tests Enabled
 
+With the same settings:
+
 ```bash
-cd /home/pranav/PyCharm/OpenAgri/GateKeeper
 ENABLE_WRITE_TESTS=1 bash ./scripts/gk_proxy_pentest.sh
 ```
 

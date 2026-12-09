@@ -1,12 +1,16 @@
+"""Management command create_tenant_admin: creates or promotes one tenant admin."""
+
 from django.core.management.base import BaseCommand, CommandError
 
 from aegis.services.tenant_admins import create_or_update_tenant_admin
 
 
 class Command(BaseCommand):
+    """Makes a new or existing account the tenant admin of a tenant (see create_or_update_tenant_admin)."""
     help = "Create or promote a tenant admin user inside GK for a specific tenant."
 
     def add_arguments(self, parser):
+        """Adds tenant_code, username, email and password, and the optional --first-name and --last-name."""
         parser.add_argument("tenant_code", type=str, help="Tenant code, e.g. sip06")
         parser.add_argument("username", type=str, help="Username for the tenant admin")
         parser.add_argument("email", type=str, help="Email for the tenant admin")
@@ -15,6 +19,7 @@ class Command(BaseCommand):
         parser.add_argument("--last-name", dest="last_name", default="", help="Optional last name")
 
     def handle(self, *args, **options):
+        """Creates or updates the tenant admin and prints whether it was created or updated."""
         try:
             user, tenant, created = create_or_update_tenant_admin(
                 tenant_code=options["tenant_code"],

@@ -1,43 +1,50 @@
 # gatekeeper/urls.py
+"""GateKeeper's URL routes: web pages, the sign-in and token API, the service registry and the proxy."""
+
+import logging
 
 from django.contrib import admin
 from django.contrib.auth import logout
 from django.db import connection
 from django.http import HttpResponse, JsonResponse, HttpResponseRedirect
-from django.urls import path, include, re_path
-
-from rest_framework_simplejwt.views import TokenRefreshView
+from django.urls import path, re_path
 
 from aegis.views import LoginView, RegisterView, WhoAmIView
 from aegis.views.home_view import HomeView
 from aegis.views.api.auth_views import (
-    LoginAPIView, LogoutAPIView, RegisterAPIView, TokenValidationAPIView, MeAPIView, FarmCalendarScopeAPIView,
-    FarmCalendarCatalogAPIView
+    LoginAPIView, LogoutAPIView, RegisterAPIView, TokenRefreshAPIView, TokenValidationAPIView, MeAPIView,
+    FarmCalendarScopeAPIView, FarmCalendarCatalogAPIView
 )
 from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, RegisterServiceAPIView,
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
 from .common import custom_page_not_found_view
 
+LOG = logging.getLogger(__name__)
+
+
 def robots_txt(request):
+    """Serves a robots.txt that asks all crawlers to stay away from every path."""
     return HttpResponse("User-agent: *\nDisallow: /", content_type="text/plain")
 
 def health_check(request):
+    """/healthz: answers 200 when the database responds, 500 otherwise (the error is only logged)."""
     try:
         # Check database connectivity
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
         return JsonResponse({"status": "ready"}, status=200)
-    except Exception as e:
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
+    except Exception:
+        # The page is public: log the database error, don't show it.
+        LOG.exception("Health check: database not reachable")
+        return JsonResponse({"status": "error"}, status=500)
 
 
 def admin_logout_redirect(request):
+    """Ends the session and redirects to the admin sign-in page."""
     logout(request)
     return HttpResponseRedirect("/admin/login/?next=/admin/")
 
 urlpatterns = [
-    # path('o/', include('oauth2_provider.urls', namespace='oauth2_provider')),
-
     path('', HomeView.as_view(), name='home'),
 
     path('admin/logout/', admin_logout_redirect, name='admin_logout_redirect'),
@@ -53,7 +60,7 @@ urlpatterns = [
     path('api/logout/', LogoutAPIView.as_view(), name='api_logout'),
     path('api/register/', RegisterAPIView.as_view(), name='api_register'),
     path('api/validate_token/', TokenValidationAPIView.as_view(), name='validate_token'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/refresh/', TokenRefreshAPIView.as_view(), name='token_refresh'),
 
     path('api/register_service/', RegisterServiceAPIView.as_view(), name='register_service'),
     path('api/service_directory/', ServiceDirectoryAPIView.as_view(), name='service_directory'),
@@ -61,7 +68,6 @@ urlpatterns = [
 
     re_path(r'^api/proxy/(?P<path>.*)$', NewReverseProxyAPIView.as_view(), name='new_reverse_proxy'),
 
-    path('aegis/', include('aegis.urls', namespace='aegis')),
 
     path("healthz", health_check, name="health_check"),
     path("robots.txt", robots_txt),

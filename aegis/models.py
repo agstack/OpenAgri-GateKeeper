@@ -1,4 +1,5 @@
 # aegis/models.py
+"""Database models: tenants, users, services, permissions, grants, token blacklists and caches."""
 
 import uuid
 
@@ -15,11 +16,17 @@ from simple_history.models import HistoricalRecords
 
 
 class ActivePageManager(models.Manager):
+    """Manager that returns only active rows (status 1)."""
+
     def get_queryset(self):
         return super().get_queryset().filter(status=1)
 
 
 class BaseModel(models.Model):
+    """Abstract base with status (1 active, 0 inactive, 2 soft-deleted) and timestamps.
+
+    `objects` returns every row, `active_objects` only active ones.
+    """
     STATUS_CHOICES = [
         (1, 'Active'),
         (0, 'Inactive'),
@@ -38,14 +45,15 @@ class BaseModel(models.Model):
         abstract = True
 
     def soft_delete(self):
+        """Marks the row deleted (status 2) and records when; the row stays in the database."""
         self.status = 2
         self.deleted_at = timezone.now()
         self.save()
 
 
 class Tenant(BaseModel):
-    """
-    Shared-deployment tenant boundary.
+    """Shared-deployment tenant boundary.
+
     One SIP organisation maps to one tenant.
     """
 
@@ -64,6 +72,10 @@ class Tenant(BaseModel):
         return f"{self.code} - {self.name}"
 
     def soft_delete(self):
+        """Marks the tenant deleted (status 2) and prefixes its code, slug and name so they can be reused.
+
+        Does nothing when the tenant is already deleted that way.
+        """
         if self.status == 2 and str(self.code).startswith("deleted__"):
             return
         prefix = f"deleted__{self.id.hex[:12]}__"
@@ -79,6 +91,7 @@ class Tenant(BaseModel):
 
 
 class RequestLog(models.Model):
+    """One recorded HTTP request: user, address, path, query, body, method and response status."""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     ip_address = models.CharField(max_length=45)
     user_agent = models.TextField()
@@ -96,16 +109,12 @@ class RequestLog(models.Model):
 
 
 class DefaultAuthUserExtend(AbstractUser, BaseModel):
-    SERVICE_NAME_CHOICES = [
-        ('farm_calendar', 'Farm Calendar'),
-        ('gatekeeper', 'Gatekeeper'),
-        ('weather_data', 'Weather Data'),
-        ('unknown', 'Unknown'),
-    ]
+    """A user account: Django's user plus its tenant (organisation), tenant-admin and read-only flags.
 
+    Email addresses are unique. Platform admins are superusers.
+    """
     uuid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True)
-    # service_name = models.CharField(max_length=50, default='unknown', choices=SERVICE_NAME_CHOICES,)
     contact_no = models.CharField(max_length=10, null=True, db_index=True, default='', blank=True,
                                   validators=[RegexValidator(regex=r'^[0-9- ]+$', message="Invalid phone number")])
     token_version = models.IntegerField(default=1)
@@ -133,6 +142,7 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
         return f"{self.email} {self.first_name}"
 
     def clean(self):
+        """Refuses a read-only account that is also a superuser, a staff user or a tenant admin."""
         super().clean()
         if self.is_read_only and (self.is_superuser or self.is_staff or self.is_tenant_admin):
             raise ValidationError(
@@ -151,6 +161,10 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
         return f"{suffix}{local}@{domain}"
 
     def soft_delete(self):
+        """Marks the account deleted (status 2), deactivates it and removes staff and tenant-admin rights.
+
+        Renames the username and email so both can be used again; does nothing if already done.
+        """
         if (
             self.status == 2
             and str(self.username).startswith("deleted__")
@@ -168,6 +182,10 @@ class DefaultAuthUserExtend(AbstractUser, BaseModel):
 
 
 class RegisteredService(BaseModel):
+    """One endpoint a service registered: its base URL, endpoint path and allowed methods.
+
+    The proxy at /api/proxy/<service>/<path> forwards matching requests to base_url plus endpoint.
+    """
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                           blank=False, null=False, verbose_name='ID')
     base_url = models.CharField(max_length=255, default="http://127.0.0.1:8001", blank=False, null=False)
@@ -189,34 +207,8 @@ class RegisteredService(BaseModel):
         return self.service_name
 
 
-# class AdminMenuMaster(BaseModel):
-#     id = models.SmallAutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
-#                                blank=False, null=False, verbose_name='ID')
-#     parent_id = models.ForeignKey('self', null=True, blank=True, related_name='submenus', db_column='parent_id',
-#                                   on_delete=models.CASCADE)
-#     menu_name = models.CharField(max_length=30, null=False, blank=False, unique=True,
-#                                  validators=[RegexValidator(regex=r'^[a-zA-Z0-9()\s]+$', message="Invalid characters")])
-#     menu_icon = models.CharField(max_length=20, null=True, blank=True, default='list',
-#                                  validators=[RegexValidator(regex=r'^[a-z0-9-]+$', message="Invalid characters")])
-#     menu_route = models.CharField(max_length=30, null=True, blank=True,
-#                                   validators=[RegexValidator(regex=r'^[a-zA-Z0-9\s-]+$', message="Invalid characters")])
-#     menu_access = models.CharField(max_length=30, null=True, blank=True,
-#                                    validators=[RegexValidator(regex=r'^[a-zA-Z0-9\s-]+$', message="Invalid characters")])
-#     menu_order = models.SmallIntegerField(null=True, blank=True,
-#                                           validators=[RegexValidator(regex=r'^[0-9]+$', message="Invalid characters")])
-#
-#     history = HistoricalRecords(table_name="admin_menu_master_history")
-#
-#     class Meta:
-#         db_table = "admin_menu_master"
-#         verbose_name = "Admin Menu"
-#         verbose_name_plural = "Admin Menus"
-#
-#     def __str__(self):
-#         return f"{self.menu_name} ({self.menu_route})"
-
-
 class PermissionMaster(BaseModel):
+    """One action (add, edit, view or delete) on one service; a service has each action once."""
     ACTION_CHOICES = (
         ('add', 'add'),
         ('edit', 'edit'),
@@ -241,6 +233,7 @@ class PermissionMaster(BaseModel):
 
 
 class CustomPermissions(BaseModel):
+    """One service action (PermissionMaster) given directly to one user; each pair is unique."""
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                              blank=False, null=False, verbose_name='ID')
 
@@ -258,6 +251,7 @@ class CustomPermissions(BaseModel):
 
 
 class GroupCustomPermissions(BaseModel):
+    """The service actions (PermissionMaster rows) linked to one Django group."""
     id = models.AutoField(primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
                           blank=False, null=False, verbose_name='ID')
 
@@ -274,10 +268,9 @@ class GroupCustomPermissions(BaseModel):
 
 
 class BlacklistedRefresh(BaseModel):
-    """
-    A refresh token that has been 'logged out'.
-    Any access token minted from this refresh will carry rjti=<this JTI>
-    and must be rejected by authentication.
+    """A refresh token that has been 'logged out'.
+
+    Any access token minted from this refresh will carry rjti=<this JTI> and must be rejected by authentication.
     """
     id = models.AutoField(
         primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
@@ -303,13 +296,12 @@ class BlacklistedRefresh(BaseModel):
 
     @property
     def is_expired(self) -> bool:
+        """True once the token's own expiry time (expires_at) has passed."""
         return timezone.now() >= self.expires_at
 
 
 class BlacklistedAccess(BaseModel):
-    """
-    A specific access token that should be rejected immediately.
-    """
+    """A specific access token that should be rejected immediately."""
     id = models.AutoField(
         primary_key=True, db_column='id', db_index=True, editable=False, unique=True,
         blank=False, null=False, verbose_name='ID'
@@ -333,13 +325,12 @@ class BlacklistedAccess(BaseModel):
 
     @property
     def is_expired(self) -> bool:
+        """True once the token's own expiry time (expires_at) has passed."""
         return timezone.now() >= self.expires_at
 
 
 class ServiceMaster(BaseModel):
-    """
-    Normalised list of services (one row per service).
-    """
+    """Normalised list of services (one row per service)."""
     service_code = models.CharField(max_length=50, unique=True)
     service_name = models.CharField(max_length=100, unique=True)
     service_description = models.TextField(blank=True, null=True)
@@ -354,6 +345,10 @@ class ServiceMaster(BaseModel):
         return f"{self.service_name} ({self.service_code})"
 
     def soft_delete(self):
+        """Marks the service deleted (status 2) and prefixes its code and name so they can be reused.
+
+        Does nothing when the service is already deleted that way.
+        """
         if self.status == 2 and str(self.service_code).startswith("deleted__"):
             return
         code_prefix = f"deleted__{self.pk}__"
@@ -368,8 +363,8 @@ class ServiceMaster(BaseModel):
 
 
 class GroupServiceAccess(BaseModel):
-    """
-    One row means: this Group can access this Service.
+    """One row means: this Group can access this Service.
+
     Keep it minimal (no per-action scopes for now).
     """
     tenant = models.ForeignKey('Tenant', on_delete=models.SET_NULL, null=True, blank=True, related_name='group_service_links')
@@ -387,8 +382,8 @@ class GroupServiceAccess(BaseModel):
 
 
 class ServiceRole(BaseModel):
-    """
-    DB-backed role definition for a service.
+    """DB-backed role definition for a service.
+
     A role maps to a set of service permissions/actions.
     """
     tenant = models.ForeignKey(
@@ -414,8 +409,8 @@ class ServiceRole(BaseModel):
 
 
 class ServiceScopeAssignment(BaseModel):
-    """
-    Scoped service permissions for either a user or a group.
+    """Scoped service permissions for either a user or a group.
+
     Scope IDs are external resource IDs (e.g. FC farm/parcel UUIDs).
     """
     SCOPE_TYPE_CHOICES = (
@@ -479,9 +474,7 @@ class ServiceScopeAssignment(BaseModel):
 
 
 class FarmCalendarResourceCache(BaseModel):
-    """
-    Local cache of FarmCalendar resources used by GK assignment UIs.
-    """
+    """Local cache of FarmCalendar resources used by GK assignment UIs."""
     RESOURCE_TYPE_CHOICES = (
         ("farm", "farm"),
         ("parcel", "parcel"),

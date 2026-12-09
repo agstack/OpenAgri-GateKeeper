@@ -1,4 +1,8 @@
+"""Builds each account's per-service entitlements: roles, actions and farm/parcel scopes."""
+
 from collections import defaultdict
+
+from django.conf import settings
 
 from django.db.models import Q
 
@@ -10,33 +14,11 @@ from aegis.models import (
 )
 
 
-FC_SERVICE_IDENTIFIERS = {"farmcalendar", "fc"}
+from aegis.models import RegisteredService
+from aegis.services.farmcalendar import is_farmcalendar
+
 READ_ONLY_ROLE = "read_only"
 READ_ONLY_ACTIONS = frozenset({"view"})
-
-
-def _normalize_service_key(value):
-    return (value or "").strip().lower()
-
-
-def _is_fc_service(service_code, service_name):
-    return (
-        _normalize_service_key(service_code) in FC_SERVICE_IDENTIFIERS
-        or _normalize_service_key(service_name) in FC_SERVICE_IDENTIFIERS
-        or _normalize_service_key(service_name) == "farm calendar"
-    )
-
-
-def fc_service_queryset(base_qs=None):
-    """Filter a ServiceMaster queryset (default: all rows) down to FC."""
-    if base_qs is None:
-        base_qs = ServiceMaster.objects.all()
-    return base_qs.filter(
-        Q(service_code__iexact="FC")
-        | Q(service_code__iexact="farmcalendar")
-        | Q(service_name__iexact="Farm Calendar")
-        | Q(service_name__iexact="FarmCalendar")
-    )
 
 
 def _empty_service_entry(service_code, service_name):
@@ -82,28 +64,35 @@ def _append_assignment(entry, *, role, actions, scope_type, scope_id, source):
         entry["scopes"][scope_type].add(str(scope_id))
 
 
+def _active_service_actions():
+    """The actions of every active service, keyed by service code, read in one query."""
+    actions_by_code = defaultdict(set)
+    for service_code, action in PermissionMaster.objects.filter(
+        status=1,
+        service__status=1,
+    ).values_list("service__service_code", "action"):
+        if action:
+            actions_by_code[service_code].add(action)
+    return actions_by_code
+
+
 def _apply_superuser_entitlements():
     services = {}
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
+    actions_by_code = _active_service_actions()
+    fc_rows = list(
+        FarmCalendarResourceCache.objects.filter(
+            status=1,
+            resource_type__in=("farm", "parcel"),
+        ).values_list("resource_type", "resource_id")
+    )
 
     for service_code, service_name in active_services:
         entry = _ensure_service_entry(services, service_code, service_name)
         entry["unrestricted"] = True
+        entry["actions"].update(actions_by_code.get(service_code, ()))
 
-        permission_actions = PermissionMaster.objects.filter(
-            status=1,
-            service__status=1,
-            service__service_code=service_code,
-        ).values_list("action", flat=True)
-        for action in permission_actions:
-            if action:
-                entry["actions"].add(action)
-
-        if _is_fc_service(service_code, service_name):
-            fc_rows = FarmCalendarResourceCache.objects.filter(
-                status=1,
-                resource_type__in=("farm", "parcel"),
-            ).values_list("resource_type", "resource_id")
+        if is_farmcalendar(service_code, service_name):
             for scope_type, scope_id in fc_rows:
                 _append_assignment(
                     entry,
@@ -137,8 +126,17 @@ def _apply_tenant_user_entitlements(user, services):
     tenant_wide_role = READ_ONLY_ROLE if is_read_only else "tenant_admin"
 
     active_services = ServiceMaster.objects.filter(status=1).values_list("service_code", "service_name")
+    actions_by_code = _active_service_actions()
+    # Only tenant admins and read-only users get Farm Calendar for the whole tenant.
+    fc_rows = list(
+        FarmCalendarResourceCache.objects.filter(
+            status=1,
+            tenant_id=tenant_id,
+            resource_type__in=("farm", "parcel"),
+        ).values_list("resource_type", "resource_id")
+    ) if (is_tenant_admin or is_read_only) else []
     for service_code, service_name in active_services:
-        is_fc = _is_fc_service(service_code, service_name)
+        is_fc = is_farmcalendar(service_code, service_name)
         if is_fc and not (is_tenant_admin or is_read_only):
             continue
 
@@ -146,21 +144,9 @@ def _apply_tenant_user_entitlements(user, services):
         if is_tenant_admin or is_read_only:
             entry["roles"].add(tenant_wide_role)
 
-        permission_actions = PermissionMaster.objects.filter(
-            status=1,
-            service__status=1,
-            service__service_code=service_code,
-        ).values_list("action", flat=True)
-        for action in permission_actions:
-            if action:
-                entry["actions"].add(action)
+        entry["actions"].update(actions_by_code.get(service_code, ()))
 
         if is_fc:
-            fc_rows = FarmCalendarResourceCache.objects.filter(
-                status=1,
-                tenant_id=tenant_id,
-                resource_type__in=("farm", "parcel"),
-            ).values_list("resource_type", "resource_id")
             for scope_type, scope_id in fc_rows:
                 _append_assignment(
                     entry,
@@ -290,3 +276,26 @@ def resolve_service_entitlements_for_user(user):
         })
 
     return normalized
+
+
+def installed_service_codes():
+    """
+    The codes of the services that have registered their endpoints here (Farm Calendar as FC, the rest
+    through GATEKEEPER_SERVICE_CODE_MAP). An installation that runs only some services then offers only
+    those, whatever rights an account has on paper.
+    """
+    names = RegisteredService.objects.filter(status=1).values_list("service_name", flat=True).distinct()
+    codes = set()
+    for name in names:
+        if is_farmcalendar(name):
+            codes.add("FC")
+        code = settings.GATEKEEPER_SERVICE_CODE_MAP.get(name)
+        if code:
+            codes.add(code)
+    return codes
+
+
+def only_installed(services_payload):
+    """Keeps the entitlements of installed services (see installed_service_codes)."""
+    codes = installed_service_codes()
+    return [s for s in services_payload if s.get("code") in codes]

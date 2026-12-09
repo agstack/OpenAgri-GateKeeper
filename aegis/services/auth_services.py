@@ -1,4 +1,5 @@
 # services/auth_service.py
+"""Account registration: each new account gets its own temporary tenant (SIP)."""
 
 import secrets
 
@@ -6,9 +7,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
-from rest_framework_simplejwt.tokens import RefreshToken
 
-from aegis.utils.auth_utils import verify_password
 from aegis.models import DefaultAuthUserExtend, Tenant
 
 
@@ -34,6 +33,9 @@ def _create_temporary_tenant():
             continue
 
     raise ValidationError("Could not allocate a temporary SIP. Please try again.")
+
+
+REGISTRATION_CLOSED_MESSAGE = "New accounts can't be created here. Ask the administrator for an account."
 
 
 def register_user(username, email, password, first_name='', last_name=''):
@@ -71,31 +73,3 @@ def register_user(username, email, password, first_name='', last_name=''):
         "tenant_code": tenant.code,
         "farm_provisioning": farm_provisioning,
     }
-
-
-def authenticate_user(username: str, password: str):
-    try:
-        user = DefaultAuthUserExtend.objects.get(username=username, status=1)
-    except DefaultAuthUserExtend.DoesNotExist:
-        try:
-            user = DefaultAuthUserExtend.objects.get(email=username, status=1)
-        except DefaultAuthUserExtend.DoesNotExist:
-            return None, None, None
-
-    if not verify_password(password, user.password):
-        return None, None, None
-
-    # Use SimpleJWT to generate access and refresh tokens
-    refresh = RefreshToken.for_user(user)
-
-    # Add custom claims to the access token
-    refresh["username"] = user.username
-    refresh["email"] = user.email
-    refresh["first_name"] = user.first_name
-    refresh["last_name"] = user.last_name
-    refresh["uuid"] = str(user.uuid)
-
-    access_token = str(refresh.access_token)
-    refresh_token = str(refresh)
-
-    return user, access_token, refresh_token

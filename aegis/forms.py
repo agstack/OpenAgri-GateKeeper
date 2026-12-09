@@ -1,14 +1,21 @@
 # aegis/forms.py
+"""Forms for creating an account and for the sign-in page."""
 
 from django import forms
+from django.contrib.auth import password_validation
 from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from .models import DefaultAuthUserExtend
-from .utils.validators import validate_password
 
 
 class UserRegistrationForm(forms.ModelForm):
+    """New account details: optional names, a username, an email and the password typed twice.
+
+    Checks that the username and email are not already in use and that the password is acceptable.
+    """
     first_name = forms.CharField(
         widget=forms.TextInput(attrs={
             "class": "form-floating form-floating-custom mb-3 textinput form-control",
@@ -56,7 +63,6 @@ class UserRegistrationForm(forms.ModelForm):
             "class": "form-floating form-floating-custom mb-3 passwordinput form-control",
             "placeholder": "Password (Required)"
         }),
-        validators=[validate_password],
         label="",
         help_text="",
     )
@@ -70,35 +76,54 @@ class UserRegistrationForm(forms.ModelForm):
         help_text="",
     )
 
-    # service_name = forms.ChoiceField(
-    #     widget=forms.Select(attrs={
-    #         "class": "form-floating form-floating-custom mb-3 select form-control",
-    #     }),
-    #     choices=[('', 'Please select service type (Required)')] + DefaultAuthUserExtend.SERVICE_NAME_CHOICES,
-    #     label="",
-    #     required=True,
-    # )
-
     class Meta:
         model = DefaultAuthUserExtend
         fields = ["first_name", "last_name", "username", "email", "password", "password_confirm"]
 
+    # Sign-in accepts a username or an email, so neither may equal an existing username or email
+    # (in any letter case), or one person could stop another from signing in. The messages are the
+    # usual "already exists" ones and say nothing about which kind of account matched.
+    def clean_username(self):
+        """Refuses a username equal, in any letter case, to an existing username or email."""
+        username = self.cleaned_data.get("username") or ""
+        if DefaultAuthUserExtend.objects.filter(
+            Q(username__iexact=username) | Q(email__iexact=username)
+        ).exists():
+            raise forms.ValidationError(self.fields["username"].error_messages["unique"], code="unique")
+        return username
+
     def clean_email(self):
+        """Trims and lower-cases the email; refuses it if it equals an existing email or username."""
         email = (self.cleaned_data.get("email") or "").strip().lower()
-        if DefaultAuthUserExtend.objects.filter(email__iexact=email).exists():
+        if DefaultAuthUserExtend.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
             raise forms.ValidationError("This email is already registered.")
         return email
 
     def clean(self):
+        """Runs the configured password checks and checks that both typed passwords match."""
         cleaned_data = super().clean()
         password = cleaned_data.get("password")
         password_confirm = cleaned_data.get("password_confirm")
+        if password:
+            # The checks in AUTH_PASSWORD_VALIDATORS (settings.py), including "not too similar to the
+            # username, name or email", against an unsaved user holding what was typed.
+            candidate = DefaultAuthUserExtend(
+                username=cleaned_data.get("username") or "",
+                email=cleaned_data.get("email") or "",
+                first_name=cleaned_data.get("first_name") or "",
+                last_name=cleaned_data.get("last_name") or "",
+            )
+            try:
+                password_validation.validate_password(password, user=candidate)
+            except ValidationError as exc:
+                self.add_error("password", exc)
         if password and password_confirm and password != password_confirm:
             self.add_error("password_confirm", "Passwords do not match.")
         return cleaned_data
 
 
 class UserLoginForm(forms.Form):
+    """Sign-in page fields: a username or email, and a password."""
     username = forms.CharField(
         widget=forms.TextInput(attrs={
             "class": "form-floating form-floating-custom mb-3 textinput form-control",
@@ -116,12 +141,3 @@ class UserLoginForm(forms.Form):
         }),
         label=""
     )
-
-    # service_name = forms.ChoiceField(
-    #     widget=forms.Select(attrs={
-    #         "class": "form-floating form-floating-custom mb-3 select form-control",
-    #     }),
-    #     choices=[('', 'Please select service type (Required)')] + DefaultAuthUserExtend.SERVICE_NAME_CHOICES,
-    #     label="",
-    #     required=True,
-    # )

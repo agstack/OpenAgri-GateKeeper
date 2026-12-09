@@ -1,3 +1,5 @@
+"""Creates a sample farm and parcel in Farm Calendar for a newly registered account."""
+
 import json
 import logging
 import math
@@ -26,6 +28,7 @@ PROFILE_PATH = Path(__file__).resolve().parent.parent / "data" / "temporary_farm
 
 @lru_cache(maxsize=1)
 def load_temporary_farm_profiles():
+    """Reads the sample farm profiles from PROFILE_PATH once; raises ValueError unless there are 100."""
     with PROFILE_PATH.open(encoding="utf-8") as profile_file:
         profiles = json.load(profile_file)
     if not isinstance(profiles, list) or len(profiles) != 100:
@@ -92,10 +95,19 @@ def _iso_datetime(value):
     return value.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+# Farm Calendar stores a parcel's area in square metres (the Smart Data Models
+# AgriParcel definition it follows); the sample profiles give hectares.
+SQUARE_METRES_PER_HECTARE = 10_000
+
+
+def _square_metres(area_hectares):
+    return float(area_hectares) * SQUARE_METRES_PER_HECTARE
+
+
 def _rectangle_wkt(latitude, longitude, area_hectares):
     # Approximate an axis-aligned square whose surface matches the declared
     # parcel area. This is accurate enough for small demonstration parcels.
-    half_side_metres = math.sqrt(float(area_hectares) * 10_000) / 2
+    half_side_metres = math.sqrt(_square_metres(area_hectares)) / 2
     offset_lat = half_side_metres / 111_320
     offset_long = half_side_metres / (
         111_320 * math.cos(math.radians(latitude))
@@ -116,6 +128,10 @@ def _rectangle_wkt(latitude, longitude, area_hectares):
 
 
 def build_temporary_farm_payloads(user):
+    """Picks a random profile and builds the Farm Calendar farm and parcel request bodies for the user.
+
+    Returns (profile, farm payload, parcel payload); the parcel's area is given in square metres.
+    """
     profile = secrets.choice(load_temporary_farm_profiles())
     suffix = user.tenant.code.removeprefix("sip-temp-")[-6:].upper()
     farm_name = f"{profile['farm_name']} {suffix}"
@@ -154,7 +170,7 @@ def build_temporary_farm_payloads(user):
         "description": profile["parcel_description"],
         "validFrom": _iso_datetime(now),
         "validTo": _iso_datetime(now + timedelta(days=365)),
-        "area": f"{float(profile['area_hectares']):.2f}",
+        "area": f"{_square_metres(profile['area_hectares']):.2f}",
         "hasIrrigationFlow": (
             f"{secrets.randbelow(9001) / 100 + 10:.2f}"
             if profile["is_irrigated"]

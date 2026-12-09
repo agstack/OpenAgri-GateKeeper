@@ -1,0 +1,52 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # mysqlclient in requirements.txt is built from source and needs the MySQL client headers.
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends default-libmysqlclient-dev pkg-config
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt ruff==0.15.6
+
+      - name: Check the code
+        run: ruff check .
+
+      # The tests run on SQLite with throwaway keys, so they need no database server.
+      - name: Check that every model change has its migration
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/gk_check.sqlite3
+          DJANGO_SECRET_KEY: ci-only-not-a-secret
+          JWT_SIGNING_KEY: ci-only-not-a-secret
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run the tests
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/gk_test.sqlite3
+          DJANGO_SECRET_KEY: ci-only-not-a-secret
+          JWT_SIGNING_KEY: ci-only-not-a-secret
+        run: python manage.py test aegis

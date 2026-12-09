@@ -17,11 +17,8 @@ idna==3.19
 inflection==0.5.1
 jwcrypto==1.6.0
 mysqlclient==2.2.8
-numpy==2.5.3
 oauthlib==4.0.1
 packaging==26.3
-pandas==3.0.5
-psycopg2==2.9.12
 pycparser==3.0
 PyJWT==2.15.1
 python-dateutil==2.9.0.post0

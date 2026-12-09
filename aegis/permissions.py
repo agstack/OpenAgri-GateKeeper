@@ -1,3 +1,5 @@
+"""API permission classes."""
+
 from rest_framework.permissions import BasePermission
 
 
@@ -7,6 +9,7 @@ class IsPlatformSuperuser(BasePermission):
     message = "Platform administrator access is required."
 
     def has_permission(self, request, view):
+        """True only for a signed-in, active superuser whose status is 1 (active)."""
         user = request.user
         return bool(
             user

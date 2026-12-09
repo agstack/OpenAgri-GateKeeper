@@ -1,4 +1,7 @@
 # views/auth_views.py
+"""Sign-in and registration web pages, and the whoami API view."""
+
+import logging
 
 import requests
 
@@ -18,28 +21,38 @@ from rest_framework.views import APIView
 from urllib.parse import urlencode, urlparse, urlunparse, parse_qs
 
 from aegis.forms import UserLoginForm, UserRegistrationForm
-from aegis.services.auth_services import register_user
+from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
+
+LOG = logging.getLogger(__name__)
 
 
 @method_decorator(never_cache, name='dispatch')
 class LoginView(FormView):
+    """Sign-in page at /login/: signs in through GateKeeper's /api/login/ and hands the tokens on."""
     template_name = "auth/login.html"
     form_class = UserLoginForm
     success_url = reverse_lazy('home')
-    # success_url = reverse_lazy("aegis:dashboard")
 
     def get_context_data(self, **kwargs):
+        """Adds ``next`` and whether registration is open to the template context."""
         context = super().get_context_data(**kwargs)
         context["next"] = self.request.GET.get("next", "") or self.request.POST.get("next", "")
+        context["registration_allowed"] = settings.GATEKEEPER_ALLOW_REGISTRATION
         return context
 
     def get(self, request, *args, **kwargs):
+        """Shows an empty sign-in form."""
         form = self.form_class()
         context = self.get_context_data(form=form)
         return self.render_to_response(context)
 
     def post(self, request, *args, **kwargs):
+        """Signs in and redirects to ``next`` with access_token and refresh_token added to its query string.
+
+        Without ``next`` it only redirects to the home page; FarmCalendar or IrrigationManagement as ``next`` mean that
+        service's post_auth URL. Failures and lockouts show the form with an error.
+        """
         next_url = request.POST.get("next") or request.GET.get("next", "")
 
         if not next_url:
@@ -50,7 +63,6 @@ class LoginView(FormView):
         if form.is_valid():
             username = form.cleaned_data["username"]
             password = form.cleaned_data["password"]
-            # service_name = form.cleaned_data["service_name"]
 
             allowed, retry_after = check_login_allowed(request, identifier=username)
             if not allowed:
@@ -62,10 +74,12 @@ class LoginView(FormView):
             try:
                 response = requests.post(
                     login_url,
-                    data={"username": username, "password": password}
+                    data={"username": username, "password": password},
+                    timeout=(settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT),
                 )
-            except requests.RequestException as e:
-                form.add_error(None, f"Could not connect to Gatekeeper: {str(e)}")
+            except requests.RequestException:
+                LOG.exception("Sign-in form: could not reach the GateKeeper API at %s", login_url)
+                form.add_error(None, "Sign-in is not available right now. Please try again in a moment.")
                 return self.render_to_response(self.get_context_data(form=form))
 
             if response.status_code == status.HTTP_200_OK:
@@ -75,9 +89,7 @@ class LoginView(FormView):
                 clear_login_failures(request, identifier=username)
 
                 # Determine the redirect URL
-                if next_url == "FarmCalendar":
-                    next_url = settings.AVAILABLE_SERVICES.get(next_url, {}).get('post_auth')
-                elif next_url == "IrrigationManagement":
+                if next_url in ("FarmCalendar", "IrrigationManagement"):
                     next_url = settings.AVAILABLE_SERVICES.get(next_url, {}).get('post_auth')
                 elif not next_url:
                     next_url = self.success_url
@@ -105,16 +117,30 @@ class LoginView(FormView):
 
 @method_decorator(never_cache, name='dispatch')
 class RegisterView(FormView):
+    """Registration page at /register/: creates an account with its own temporary tenant (SIP)."""
     template_name = "auth/register.html"
     form_class = UserRegistrationForm
     success_url = reverse_lazy("login")
 
+    def dispatch(self, request, *args, **kwargs):
+        """Redirects to the sign-in page with a notice when GATEKEEPER_ALLOW_REGISTRATION is off."""
+        # Where accounts are handed out, the page sends people back to sign in.
+        if not settings.GATEKEEPER_ALLOW_REGISTRATION:
+            messages.info(request, REGISTRATION_CLOSED_MESSAGE)
+            return HttpResponseRedirect(reverse_lazy("login"))
+        return super().dispatch(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
+        """Adds ``next`` to the template context."""
         context = super().get_context_data(**kwargs)
         context["next"] = self.request.GET.get("next", "") or self.request.POST.get("next", "")
         return context
 
     def form_valid(self, form):
+        """Registers the account (see register_user) and redirects to the sign-in page, passing ``next`` on.
+
+        Shows the form again if registration fails; warns if the sample farm could not be created.
+        """
         try:
             registration = register_user(
                 username=form.cleaned_data["username"],
@@ -145,6 +171,8 @@ class RegisterView(FormView):
 
 
 class WhoAmIView(APIView):
+    """GET /api/whoami/: the caller's account as text (e-mail and first name); any signed-in account."""
     permission_classes = [IsAuthenticated]
     def get(self, request):
+        """Returns ``{"user": <account as text>}``."""
         return Response({"user": str(request.user)}, status=200)

@@ -1,59 +1,94 @@
 # aegis/views/api/auth_views.py
+"""Sign-in, token, registration and account-rights API views (/api/login/, /api/me/ and others)."""
 
 import logging
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 
-from rest_framework import status, permissions
+from rest_framework import exceptions as drf_exceptions, status, permissions
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
-from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from datetime import datetime, timezone
 
 from aegis.forms import UserRegistrationForm
 from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache
 from aegis.serializers import CustomTokenObtainPairSerializer
-from aegis.services.auth_services import register_user
-from aegis.services.entitlement_service import resolve_service_entitlements_for_user
-from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
+from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
+from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
+from aegis.services.farmcalendar import is_farmcalendar
+from aegis.throttles import (
+    TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
+    register_login_failure,
+)
 
-logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
-def _is_fc_service_payload(service_payload):
-    code = (service_payload.get("code") or "").strip().lower()
-    name = (service_payload.get("name") or "").strip().lower()
-    return code in {"fc", "farmcalendar"} or name in {"farmcalendar", "farm calendar"}
+NOT_A_JSON_OBJECT_MESSAGE = "The request body must be a JSON object."
+
+
+def _not_a_json_object(request):
+    """A 400 answer when the body is not an object (a JSON list, string, number or null), else None.
+
+    Form posts arrive as a QueryDict, which is a dict too.
+    """
+    if isinstance(request.data, dict):
+        return None
+    return Response(
+        {"success": False, "detail": NOT_A_JSON_OBJECT_MESSAGE, "error": NOT_A_JSON_OBJECT_MESSAGE},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
 
 
 @method_decorator(never_cache, name='dispatch')
 class LoginAPIView(TokenObtainPairView):
+    """POST /api/login/: signs in with username or e-mail and password and returns JWT access and refresh tokens.
+
+    Open to anyone, with a rate limit per client address and a lockout after repeated failures.
+    """
     serializer_class = CustomTokenObtainPairSerializer
+    # Sign-in requests per client address (GATEKEEPER_LOGIN_RATE), counted apart from other requests
+    # so session renewals can't use them up. Wrong passwords are limited by the lockout below.
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request, *args, **kwargs):
-        identifier = (request.data.get("username") or "").strip()
+        """Answers 429 with Retry-After while the sign-in is locked out, otherwise issues the tokens.
+
+        Counts failed attempts towards the lockout and clears them after a successful sign-in.
+        """
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
+        # A username that isn't text is refused by the serializer before any password check.
+        username = request.data.get("username")
+        identifier = username.strip() if isinstance(username, str) else ""
         allowed, retry_after = check_login_allowed(request, identifier=identifier)
         if not allowed:
+            message = f"Too many login attempts. Try again in {retry_after} seconds."
             response = Response(
-                {
-                    "error": (
-                        "Too many login attempts. "
-                        f"Try again in {retry_after} seconds."
-                    )
-                },
+                {"detail": message, "error": message},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
             response["Retry-After"] = str(retry_after)
             return response
 
-        response = super().post(request, *args, **kwargs)
+        try:
+            response = super().post(request, *args, **kwargs)
+        except (drf_exceptions.AuthenticationFailed, drf_exceptions.ValidationError, InvalidToken):
+            # SimpleJWT raises (instead of returning a 401) for a wrong password, so the
+            # failure has to be counted here or the lockout would never trigger.
+            register_login_failure(request, identifier=identifier)
+            raise
         if response.status_code == status.HTTP_200_OK:
             clear_login_failures(request, identifier=identifier)
         elif response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED}:
@@ -62,11 +97,42 @@ class LoginAPIView(TokenObtainPairView):
 
 
 @method_decorator(never_cache, name='dispatch')
+class TokenRefreshAPIView(TokenRefreshView):
+    """
+    SimpleJWT's refresh, with its own request rates instead of the shared anonymous one: per account
+    (GATEKEEPER_TOKEN_REFRESH_RATE), read from the refresh token, so people behind one address don't
+    use up each other's renewals; tokens that aren't genuine per client address
+    (GATEKEEPER_INVALID_TOKEN_REFRESH_RATE). See aegis/throttles.py.
+    """
+    throttle_classes = [TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle]
+
+
+@method_decorator(never_cache, name='dispatch')
 class RegisterAPIView(APIView):
+    """POST /api/register/: creates an account with its own temporary tenant (SIP).
+
+    Open to anyone while GATEKEEPER_ALLOW_REGISTRATION is on, with a rate limit per client address.
+    """
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    # New accounts per client address (GATEKEEPER_REGISTRATION_RATE, default 10/hour).
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
+        """Registers the account and answers 201 with its id, tenant code and the sample farm result.
+
+        Accepts the dashboard's field names (firstName, lastName, confirm_password); without a password confirmation the
+        password is used. Answers 403 when registration is closed, 400 on invalid data.
+        """
+        if not settings.GATEKEEPER_ALLOW_REGISTRATION:
+            return Response(
+                {"success": False, "errors": {"__all__": [REGISTRATION_CLOSED_MESSAGE]}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         registration_data = request.data.copy()
         field_aliases = {
             "first_name": "firstName",
@@ -115,9 +181,14 @@ class RegisterAPIView(APIView):
 
 @method_decorator(never_cache, name='dispatch')
 class LogoutAPIView(APIView):
+    """POST /api/logout/: signs out by blacklisting the caller's tokens; open to anyone."""
     permission_classes = [AllowAny]
 
     def post(self, request):
+        """Blacklists the bearer access token, if valid, and the refresh token given as ``refresh`` (required).
+
+        Recording the refresh token's jti also rejects every access token issued from it.
+        """
         auth = request.headers.get("Authorization", "")
 
         if auth.startswith("Bearer "):
@@ -134,6 +205,9 @@ class LogoutAPIView(APIView):
         else:
             logger.info("Logout: no Authorization Bearer header; skipping access JTI blacklist")
 
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         refresh_token = request.data.get("refresh")
 
         if not refresh_token:
@@ -153,18 +227,27 @@ class LogoutAPIView(APIView):
             # 2) Also blacklist the refresh for future refresh attempts
             rt.blacklist()  # requires 'rest_framework_simplejwt.token_blacklist' in INSTALLED_APPS+migrations
 
-            # token = RefreshToken(refresh_token)
-            # token.blacklist()
             return Response({"success": "Logged out successfully"}, status=status.HTTP_200_OK)
-        except Exception as e:
+        except TokenError:
+            return Response({"error": "Invalid or expired token"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception("Logout: could not blacklist the refresh token")
             return Response({"error": "Invalid or expired token"}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class TokenValidationAPIView(APIView):
+    """POST /api/validate_token/: says whether an access or refresh token is valid; open to anyone."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
     def post(self, request):
+        """
+        Checks ``token`` as the ``token_type`` given (access by default) and answers 200 with the seconds
+        left, or 400 when it is missing, invalid or expired.
+        """
+        refused = _not_a_json_object(request)
+        if refused is not None:
+            return refused
         token_type = request.data.get("token_type", "access")
         token = request.data.get("token")
 
@@ -208,13 +291,14 @@ class TokenValidationAPIView(APIView):
 
 
 class MeAPIView(APIView):
-    """
-    GET /api/me/  -> returns the authenticated user's profile and service permissions.
+    """GET /api/me/  -> returns the authenticated user's profile and service permissions.
+
     Requires: Authorization: Bearer <access_token>
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Returns the account, its tenant and flags, its rights on installed services and the operator notice."""
         u = request.user
 
         # Basic identity payload
@@ -234,24 +318,24 @@ class MeAPIView(APIView):
             "is_read_only": bool(getattr(u, "is_read_only", False)),
         }
 
-        services_payload = resolve_service_entitlements_for_user(u)
+        # Only the services that run in this installation: the dashboard builds its menu from this list.
+        services_payload = only_installed(resolve_service_entitlements_for_user(u))
 
         return Response({
             "user": user_payload,
             "services": services_payload,
+            "notice": settings.GATEKEEPER_OPERATOR_MESSAGE or None,
         }, status=status.HTTP_200_OK)
 
 
 class FarmCalendarScopeAPIView(APIView):
-    """
-    GET /api/farmcalendar-scopes/
-    Returns a UI-friendly flattened entitlement block for FarmCalendar.
-    """
+    """GET /api/farmcalendar-scopes/ Returns a UI-friendly flattened entitlement block for FarmCalendar."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Returns the caller's Farm Calendar roles, actions, assignments and farm/parcel scopes with counts."""
         services_payload = resolve_service_entitlements_for_user(request.user)
-        fc_payload = next((s for s in services_payload if _is_fc_service_payload(s)), None)
+        fc_payload = next((s for s in services_payload if is_farmcalendar(s.get("code"), s.get("name"))), None)
 
         if fc_payload is None:
             fc_payload = {
@@ -294,13 +378,14 @@ class FarmCalendarScopeAPIView(APIView):
 
 
 class FarmCalendarCatalogAPIView(APIView):
-    """
-    GET /api/farmcalendar-catalog/
-    Returns cached Farm and FarmParcel data synced from FC.
-    """
+    """GET /api/farmcalendar-catalog/ Returns cached Farm and FarmParcel data synced from FC."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Lists the active cached farms and parcels.
+
+        An account with a tenant sees only that tenant's, unless it is a platform admin.
+        """
         tenant_filter = {}
         if not getattr(request.user, "is_superuser", False) and getattr(request.user, "tenant_id", None):
             tenant_filter["tenant_id"] = request.user.tenant_id
