@@ -23,19 +23,12 @@ class PageNotFoundTests(SimpleTestCase):
         self.assertNotContains(response, "api/proxy", status_code=404)
 
     @override_settings(GATEKEEPER_DASHBOARD_URL="https://fmis.example.org/")
-    def test_dashboard_link_when_its_address_is_set(self):
+    def test_page_has_no_links_even_with_a_dashboard_address(self):
         response = self.client.get("/no-such-page/")
 
-        self.assertContains(response, 'href="https://fmis.example.org/"', status_code=404)
-        self.assertContains(response, "Go to OpenAgri", status_code=404)
-        self.assertNotContains(response, "/login/", status_code=404)
-
-    @override_settings(GATEKEEPER_DASHBOARD_URL="javascript:alert(1)")
-    def test_dashboard_address_must_be_http(self):
-        response = self.client.get("/no-such-page/")
-
-        self.assertNotContains(response, "javascript:", status_code=404)
-        self.assertNotContains(response, "Go to OpenAgri", status_code=404)
+        self.assertNotContains(response, "<a ", status_code=404)
+        self.assertNotContains(response, "fmis.example.org", status_code=404)
+        self.assertNotContains(response, 'class="actions"', status_code=404)
 
     def test_unknown_api_path_gets_json(self):
         response = self.client.get("/api/no-such-endpoint/")
@@ -70,6 +63,14 @@ class ServerErrorTests(SimpleTestCase):
         self.assertIn("Something went wrong", body)
         self.assertIn('href="https://fmis.example.org/"', body)
         self.assertNotIn("Traceback", body)
+
+    @override_settings(GATEKEEPER_DASHBOARD_URL="javascript:alert(1)")
+    def test_dashboard_address_must_be_http(self):
+        body = custom_server_error_view(self.factory.get("/admin/")).content.decode()
+
+        self.assertNotIn("javascript:", body)
+        self.assertNotIn("Go to OpenAgri", body)
+        self.assertIn("Try again", body)
 
     def test_api_call_gets_json(self):
         response = custom_server_error_view(self.factory.get("/api/me/"))
