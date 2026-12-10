@@ -17,7 +17,7 @@ from aegis.views.api.auth_views import (
 )
 from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, RegisterServiceAPIView,
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
-from .common import custom_page_not_found_view
+from .common import custom_page_not_found_view, custom_server_error_view
 
 LOG = logging.getLogger(__name__)
 
@@ -76,3 +76,4 @@ urlpatterns = [
 ]
 
 handler404 = custom_page_not_found_view
+handler500 = custom_server_error_view

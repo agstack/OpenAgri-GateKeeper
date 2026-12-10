@@ -100,6 +100,9 @@ GATEKEEPER_ALLOW_HTTP_UPSTREAMS = _env_flag("GK_ALLOW_HTTP_UPSTREAMS")
 GATEKEEPER_ALLOW_REGISTRATION = _env_flag("GK_ALLOW_REGISTRATION", default=True)
 # A short message from the person running the installation (maintenance, say), shown to everyone signed in.
 GATEKEEPER_OPERATOR_MESSAGE = os.getenv("GK_OPERATOR_MESSAGE", "").strip()
+# Where people use OpenAgri (the User Dashboard), linked from GateKeeper's "page not found" and error pages.
+# Without it those pages have no button.
+GATEKEEPER_DASHBOARD_URL = os.getenv("GK_DASHBOARD_URL", "").strip()
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",

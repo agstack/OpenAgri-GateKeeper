@@ -1,0 +1,6 @@
+{% extends "errors/base.html" %}
+{% block title %}Page not found{% endblock title %}
+{% block status %}Error 404{% endblock status %}
+{% block heading %}This page doesn't exist{% endblock heading %}
+{% block message %}The address may be mistyped, or the page may have moved. This is the OpenAgri GateKeeper, which signs people in and connects the OpenAgri services.{% endblock message %}
+{% block actions %}{% if dashboard_url %}<a class="button primary" href="{{ dashboard_url }}">Go to OpenAgri</a>{% endif %}{% endblock actions %}
