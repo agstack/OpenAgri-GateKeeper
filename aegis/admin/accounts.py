@@ -3,6 +3,7 @@ Admin pages for tenants and user accounts, Django's groups (hidden from the menu
 autocompletes), and the admin sign-in form.
 """
 from django import forms
+from django.core.exceptions import ValidationError
 from django.contrib import admin
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.admin import UserAdmin
@@ -14,6 +15,7 @@ from aegis.admin.mixins import (
     TenantScopedAdminMixin,
 )
 from aegis.models import DefaultAuthUserExtend, Tenant
+from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
 
 
 class HiddenGroupAdmin(admin.ModelAdmin):
@@ -35,11 +37,37 @@ admin.site.register(Group, HiddenGroupAdmin)
 
 
 class GKAdminAuthenticationForm(AdminAuthenticationForm):
-    """Admin login form that labels the username field "Username or Email"."""
+    """Admin sign-in form: the username field says "Username or Email", and the sign-in lockout applies.
+
+    The lockout is the one of the sign-in API and page (aegis.throttles): failures counted per name and address, per
+    name and per address; while one count is at its limit even the right password is refused.
+    """
     username = forms.CharField(
         label="Username or Email",
         widget=forms.TextInput(attrs={"autofocus": True}),
     )
+
+    def clean(self):
+        """Refuses while locked out, counts a failed sign-in, and clears the counts after a successful one."""
+        username = self.cleaned_data.get("username")
+        password = self.cleaned_data.get("password")
+        if not (username and password):
+            return super().clean()
+
+        allowed, retry_after = check_login_allowed(self.request, identifier=username)
+        if not allowed:
+            raise ValidationError(
+                "Too many sign-in attempts. Try again in %(seconds)s seconds.",
+                code="locked",
+                params={"seconds": retry_after},
+            )
+        try:
+            cleaned = super().clean()
+        except ValidationError:
+            register_login_failure(self.request, identifier=username)
+            raise
+        clear_login_failures(self.request, identifier=username)
+        return cleaned
 
 
 @admin.register(Tenant)
