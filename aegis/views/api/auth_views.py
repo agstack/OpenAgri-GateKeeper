@@ -20,7 +20,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from datetime import datetime, timezone
 
 from aegis.forms import UserRegistrationForm
-from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache
+from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache, InstallationSettings
 from aegis.serializers import CustomTokenObtainPairSerializer
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
@@ -321,10 +321,15 @@ class MeAPIView(APIView):
         # Only the services that run in this installation: the dashboard builds its menu from this list.
         services_payload = only_installed(resolve_service_entitlements_for_user(u))
 
+        # Saved under the dashboard's Settings, Installation. The Mapbox token is public by nature (every map
+        # request carries it); the OpenWeatherMap key is never sent here.
+        installation = InstallationSettings.current()
+
         return Response({
             "user": user_payload,
             "services": services_payload,
             "notice": settings.GATEKEEPER_OPERATOR_MESSAGE or None,
+            "installation": {"mapbox_token": (installation.mapbox_token if installation else "") or None},
         }, status=status.HTTP_200_OK)
 
 

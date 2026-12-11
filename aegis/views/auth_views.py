@@ -27,6 +27,19 @@ from aegis.throttles import check_login_allowed, clear_login_failures, register_
 LOG = logging.getLogger(__name__)
 
 
+def token_destination(next_value):
+    """Where a sign-in may hand on the tokens: only a configured service's post_auth page.
+
+    ``next`` is a service's name (FarmCalendar, IrrigationManagement) or exactly its configured post_auth address.
+    Anything else gets no tokens, so a crafted sign-in link can't send them to another website.
+    """
+    services = getattr(settings, "AVAILABLE_SERVICES", {}) or {}
+    if next_value in services:
+        return services[next_value].get("post_auth") or None
+    configured = {service.get("post_auth") for service in services.values() if service.get("post_auth")}
+    return next_value if next_value in configured else None
+
+
 @method_decorator(never_cache, name='dispatch')
 class LoginView(FormView):
     """Sign-in page at /login/: signs in through GateKeeper's /api/login/ and hands the tokens on."""
@@ -50,12 +63,15 @@ class LoginView(FormView):
     def post(self, request, *args, **kwargs):
         """Signs in and redirects to ``next`` with access_token and refresh_token added to its query string.
 
-        Without ``next`` it only redirects to the home page; FarmCalendar or IrrigationManagement as ``next`` mean that
-        service's post_auth URL. Failures and lockouts show the form with an error.
+        ``next`` must name a configured service (see token_destination); without one, or with any other address, it
+        only redirects to the home page and hands no tokens on. Failures and lockouts show the form with an error.
         """
         next_url = request.POST.get("next") or request.GET.get("next", "")
+        destination = token_destination(next_url) if next_url else None
 
-        if not next_url:
+        if not destination:
+            if next_url:
+                LOG.warning("Sign-in form: ignored a next address that is not a configured service")
             return HttpResponseRedirect(self.success_url)
 
         form = self.form_class(request.POST)
@@ -88,14 +104,8 @@ class LoginView(FormView):
                 refresh_token = data["refresh"]
                 clear_login_failures(request, identifier=username)
 
-                # Determine the redirect URL
-                if next_url in ("FarmCalendar", "IrrigationManagement"):
-                    next_url = settings.AVAILABLE_SERVICES.get(next_url, {}).get('post_auth')
-                elif not next_url:
-                    next_url = self.success_url
-
-                # Parse and update the URL with the access token
-                url_parts = list(urlparse(next_url))
+                # The service's post_auth address, with the tokens added to its query string
+                url_parts = list(urlparse(destination))
                 query = parse_qs(url_parts[4])  # Parse the existing query string
 
                 query["access_token"] = access_token

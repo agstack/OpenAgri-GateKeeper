@@ -67,7 +67,9 @@ GK exposes:
 - `POST /api/register/` (refused with `403` when `GK_ALLOW_REGISTRATION=false`)
 - `POST /api/token/refresh/`
 - `POST /api/validate_token/`
-- `GET /api/me/`
+- `GET /api/me/` (also `installation.mapbox_token`: the Mapbox public token saved under the dashboard's Settings, Installation, or `null`)
+- `GET|PATCH /api/installation-settings/` (platform admins only): whether an OpenWeatherMap API key and a Mapbox public token are saved and their last four characters, never the values; `PATCH` with `openweathermap_api_key` and/or `mapbox_token` saves them (`""` removes one). The OpenWeatherMap key is stored encrypted with a key derived from `DJANGO_SECRET_KEY` (if that changes, saved keys need saving again)
+- `GET /api/installation-settings/service-keys/` (the services' account only, see `SERVICE_ACCOUNT_USERNAME`): the saved OpenWeatherMap key, for the weather service; `""` when none is saved, and the weather service then uses its own setting
 - `GET /api/whoami/`
 - `GET /api/farmcalendar-scopes/`
 - `GET /api/farmcalendar-catalog/`
@@ -139,6 +141,8 @@ Optional second account for the services (`initial_setup` creates it when both a
 - `SERVICE_ACCOUNT_PASSWORD`
 - `SERVICE_ACCOUNT_EMAIL` (optional; default `<username>@service.invalid`, since e-mail addresses are unique per account)
 
+`SERVICE_ACCOUNT_USERNAME` (default `openagri_services`) is also the one account that may read the keys saved under the dashboard's Settings, Installation (`/api/installation-settings/service-keys/`). Set it to the account the weather service signs in with.
+
 JWT:
 
 - `JWT_SIGNING_KEY` — required; GK does not start without it
@@ -172,6 +176,8 @@ Requests and registration:
 - `GATEKEEPER_INVALID_TOKEN_REFRESH_RATE` — renewals whose refresh token is not genuine (malformed, expired, signed with another key), per client address (default `300/hour`)
 - `GATEKEEPER_USER_RATE` — requests per signed-in account over all services and the proxy (default `10000/day`). Everyone on a shared account (reviewers, an event) counts towards the same total, so raise it where one is handed out.
 - `GK_OPERATOR_MESSAGE` — a short message from the operator (maintenance, say) that `/api/me` returns as `notice`; the User Dashboard shows it in its notices to everyone signed in (default: none)
+- `GK_SESSION_HOURS` — how long a sign-in to GateKeeper's own pages (the admin) lasts (default `8`). The User Dashboard and the services use tokens and are not affected.
+- `GK_DASHBOARD_URL` — the User Dashboard's address, e.g. `https://openagri.example.org/` (default: none). GateKeeper's error page ("Something went wrong") then offers a "Go to OpenAgri" button. The "page not found" page has no links. API calls (paths under `/api/`) get JSON instead: `{"detail": "Not found."}` or `{"detail": "Server error."}`.
 - `GK_ALLOW_REGISTRATION` — whether people can create their own account (default `true`). Set it to `false` where accounts are handed out: GateKeeper's register page then sends people to sign in, `api/register/` answers 403, and the sign-in page has no Register link.
 - `GATEKEEPER_SERVICE_CODE_MAP` — JSON object mapping registered service names to entitlement service codes, used by the proxy's per-service action check (default `{"weather_data": "WD", "irrigation": "IRM", "pdm": "PDM", "reporting": "RP"}`)
 - `GATEKEEPER_CORS_ALLOW_CREDENTIALS` — credentialed CORS (default `true`). The User Dashboard uses bearer tokens and does not need it.

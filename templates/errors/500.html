@@ -1,0 +1,7 @@
+{% extends "errors/base.html" %}
+{% block title %}Something went wrong{% endblock title %}
+{% block status %}Error 500{% endblock status %}
+{% block heading %}Something went wrong{% endblock heading %}
+{% block message %}The GateKeeper couldn't finish this request. Please try again in a moment. If it keeps happening, tell the people who run this OpenAgri installation.{% endblock message %}
+{% block actions %}<a class="button primary" href="">Try again</a>{% if dashboard_url %}
+            <a class="button secondary" href="{{ dashboard_url }}">Go to OpenAgri</a>{% endif %}{% endblock actions %}

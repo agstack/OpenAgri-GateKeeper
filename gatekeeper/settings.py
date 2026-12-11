@@ -9,8 +9,10 @@ import re
 from datetime import timedelta
 from dotenv import load_dotenv
 from pathlib import Path
+from urllib.parse import urlparse
 
 from django.contrib.messages import constants as messages
+from django.utils.csp import CSP
 
 from .env_helpers import get_env_var
 
@@ -100,6 +102,13 @@ GATEKEEPER_ALLOW_HTTP_UPSTREAMS = _env_flag("GK_ALLOW_HTTP_UPSTREAMS")
 GATEKEEPER_ALLOW_REGISTRATION = _env_flag("GK_ALLOW_REGISTRATION", default=True)
 # A short message from the person running the installation (maintenance, say), shown to everyone signed in.
 GATEKEEPER_OPERATOR_MESSAGE = os.getenv("GK_OPERATOR_MESSAGE", "").strip()
+# Where people use OpenAgri (the User Dashboard), linked from GateKeeper's error page ("Go to OpenAgri").
+# Without it that page has only "Try again". The "page not found" page has no links.
+GATEKEEPER_DASHBOARD_URL = os.getenv("GK_DASHBOARD_URL", "").strip()
+# The account the OpenAgri services sign in with (SERVICE_ACCOUNT_USERNAME, as for initial_setup). Only it may read
+# the keys saved under the dashboard's Settings, Installation (api/installation-settings/service-keys/), e.g. the
+# weather service's OpenWeatherMap key.
+GATEKEEPER_SERVICE_ACCOUNT = os.getenv("SERVICE_ACCOUNT_USERNAME", "").strip() or "openagri_services"
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",
@@ -218,6 +227,30 @@ USE_X_FORWARDED_HOST = True
 # Secure cookies
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
+# GateKeeper's own web sessions (its admin pages) end after this many hours. The User Dashboard and the services use
+# tokens, not these sessions.
+SESSION_COOKIE_AGE = int(os.getenv("GK_SESSION_HOURS", "8")) * 3600
+
+# Content-Security-Policy for GateKeeper's own pages (sign-in, admin, error pages): scripts only from GateKeeper
+# itself, so script injected into a page can't run; no framing by other sites. Styles may be inline (the admin and the
+# error pages use them). Sign-in forms may hand on to the services' configured post_auth addresses.
+_POST_AUTH_ORIGINS = sorted({
+    f"{address.scheme}://{address.netloc}"
+    for address in (urlparse(service.get("post_auth", "")) for service in AVAILABLE_SERVICES.values())
+    if address.scheme in ("http", "https") and address.netloc
+})
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
+    "img-src": [CSP.SELF, "data:"],
+    "font-src": [CSP.SELF, "data:"],
+    "connect-src": [CSP.SELF],
+    "object-src": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+    "form-action": [CSP.SELF, *_POST_AUTH_ORIGINS],
+}
 
 # Scope CORS to API paths
 CORS_URLS_REGEX = r"^/api/.*$"
@@ -298,6 +331,7 @@ LOGOUT_REDIRECT_URL = 'login'  # Redirect to the login page after logging out
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     "whitenoise.middleware.WhiteNoiseMiddleware",
     'django.contrib.sessions.middleware.SessionMiddleware',
