@@ -509,3 +509,38 @@ class FarmCalendarResourceCache(BaseModel):
 
     def __str__(self):
         return f"{self.resource_type}:{self.resource_id}"
+
+
+class InstallationSettings(models.Model):
+    """Settings of this installation that a platform admin saves from the dashboard (Settings, Installation).
+
+    One row (pk 1). openweathermap_api_key is the weather service's key, encrypted (aegis.utils.secret_box):
+    people only ever see its last four characters, and only the services' account reads it back
+    (api/installation-settings/service-keys/). mapbox_token is a Mapbox public token (pk.…) for satellite
+    pictures: public by nature (every map request in a browser carries it), so it is kept as it is and given
+    to signed-in accounts with api/me/. Deliberately without a history table, which would keep copies of the key.
+    """
+    openweathermap_api_key = models.TextField(blank=True, default="")
+    mapbox_token = models.CharField(max_length=500, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "installation_settings"
+        verbose_name = "Installation settings"
+        verbose_name_plural = "Installation settings"
+
+    @classmethod
+    def current(cls):
+        """The saved settings, or None while nothing has been saved (reading never creates the row)."""
+        return cls.objects.filter(pk=1).first()
+
+    @classmethod
+    def for_update(cls):
+        """The row to save into, created on first use."""
+        return cls.objects.get_or_create(pk=1)[0]
+
+    def __str__(self):
+        return "Installation settings"

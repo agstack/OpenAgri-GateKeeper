@@ -67,7 +67,9 @@ GK exposes:
 - `POST /api/register/` (refused with `403` when `GK_ALLOW_REGISTRATION=false`)
 - `POST /api/token/refresh/`
 - `POST /api/validate_token/`
-- `GET /api/me/`
+- `GET /api/me/` (also `installation.mapbox_token`: the Mapbox public token saved under the dashboard's Settings, Installation, or `null`)
+- `GET|PATCH /api/installation-settings/` (platform admins only): whether an OpenWeatherMap API key and a Mapbox public token are saved and their last four characters, never the values; `PATCH` with `openweathermap_api_key` and/or `mapbox_token` saves them (`""` removes one). The OpenWeatherMap key is stored encrypted with a key derived from `DJANGO_SECRET_KEY` (if that changes, saved keys need saving again)
+- `GET /api/installation-settings/service-keys/` (the services' account only, see `SERVICE_ACCOUNT_USERNAME`): the saved OpenWeatherMap key, for the weather service; `""` when none is saved, and the weather service then uses its own setting
 - `GET /api/whoami/`
 - `GET /api/farmcalendar-scopes/`
 - `GET /api/farmcalendar-catalog/`
@@ -138,6 +140,8 @@ Optional second account for the services (`initial_setup` creates it when both a
 - `SERVICE_ACCOUNT_USERNAME`
 - `SERVICE_ACCOUNT_PASSWORD`
 - `SERVICE_ACCOUNT_EMAIL` (optional; default `<username>@service.invalid`, since e-mail addresses are unique per account)
+
+`SERVICE_ACCOUNT_USERNAME` (default `openagri_services`) is also the one account that may read the keys saved under the dashboard's Settings, Installation (`/api/installation-settings/service-keys/`). Set it to the account the weather service signs in with.
 
 JWT:
 

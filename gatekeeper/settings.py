@@ -105,6 +105,10 @@ GATEKEEPER_OPERATOR_MESSAGE = os.getenv("GK_OPERATOR_MESSAGE", "").strip()
 # Where people use OpenAgri (the User Dashboard), linked from GateKeeper's error page ("Go to OpenAgri").
 # Without it that page has only "Try again". The "page not found" page has no links.
 GATEKEEPER_DASHBOARD_URL = os.getenv("GK_DASHBOARD_URL", "").strip()
+# The account the OpenAgri services sign in with (SERVICE_ACCOUNT_USERNAME, as for initial_setup). Only it may read
+# the keys saved under the dashboard's Settings, Installation (api/installation-settings/service-keys/), e.g. the
+# weather service's OpenWeatherMap key.
+GATEKEEPER_SERVICE_ACCOUNT = os.getenv("SERVICE_ACCOUNT_USERNAME", "").strip() or "openagri_services"
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",
