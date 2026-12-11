@@ -17,7 +17,8 @@ from aegis.views.api.auth_views import (
 )
 from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, RegisterServiceAPIView,
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
-from aegis.views.api.installation_settings_views import InstallationSettingsAPIView, ServiceKeysAPIView
+from aegis.views.api.installation_settings_views import (InstallationSettingsAPIView, InstallationVersionsAPIView,
+                                                         ServiceKeysAPIView)
 from .common import custom_page_not_found_view, custom_server_error_view
 
 LOG = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ urlpatterns = [
     path('api/installation-settings/', InstallationSettingsAPIView.as_view(), name='api_installation_settings'),
     path('api/installation-settings/service-keys/', ServiceKeysAPIView.as_view(),
          name='api_installation_service_keys'),
+    path('api/installation-versions/', InstallationVersionsAPIView.as_view(), name='api_installation_versions'),
     path('api/login/', LoginAPIView.as_view(), name='api_login'),
     path('api/logout/', LogoutAPIView.as_view(), name='api_logout'),
     path('api/register/', RegisterAPIView.as_view(), name='api_register'),

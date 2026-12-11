@@ -109,6 +109,13 @@ GATEKEEPER_DASHBOARD_URL = os.getenv("GK_DASHBOARD_URL", "").strip()
 # the keys saved under the dashboard's Settings, Installation (api/installation-settings/service-keys/), e.g. the
 # weather service's OpenWeatherMap key.
 GATEKEEPER_SERVICE_ACCOUNT = os.getenv("SERVICE_ACCOUNT_USERNAME", "").strip() or "openagri_services"
+# The commit this GateKeeper image was built from (set at build time), for the dashboard's version check.
+OPENAGRI_COMMIT = os.getenv("OPENAGRI_COMMIT", "").strip()
+# Whether the GateKeeper asks GitHub (at most every 6 hours, without credentials) for the latest builds, so platform
+# admins see when a newer version is available. Off: versions are still shown, nothing is compared.
+GATEKEEPER_UPDATE_CHECK = _env_flag("GK_CHECK_FOR_UPDATES", default=True)
+# The GitHub organisation whose images this installation runs (the installer and the Bootstrap files use openagri-eu).
+GATEKEEPER_UPDATE_SOURCE = os.getenv("GK_UPDATE_SOURCE", "").strip() or "openagri-eu"
 # Off unless switched on (for an event, say): new accounts start without a farm.
 GATEKEEPER_PROVISION_SAMPLE_FARM_ON_REGISTRATION = _env_flag(
     "GK_PROVISION_SAMPLE_FARM_ON_REGISTRATION",

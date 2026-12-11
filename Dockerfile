@@ -49,5 +49,10 @@ EXPOSE 9000
 COPY entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# The commit this image is built from (the image build passes it), for the dashboard's version check.
+# Last, so a new commit doesn't rebuild the layers above.
+ARG OPENAGRI_COMMIT=""
+ENV OPENAGRI_COMMIT=${OPENAGRI_COMMIT}
+
 # Set the entrypoint
 ENTRYPOINT ["entrypoint.sh"]

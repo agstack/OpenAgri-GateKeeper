@@ -69,6 +69,7 @@ GK exposes:
 - `POST /api/validate_token/`
 - `GET /api/me/` (also `installation.mapbox_token`: the Mapbox public token saved under the dashboard's Settings, Installation, or `null`)
 - `GET|PATCH /api/installation-settings/` (platform admins only): whether an OpenWeatherMap API key and a Mapbox public token are saved and their last four characters, never the values; `PATCH` with `openweathermap_api_key` and/or `mapbox_token` saves them (`""` removes one). The OpenWeatherMap key is stored encrypted with a key derived from `DJANGO_SECRET_KEY` (if that changes, saved keys need saving again)
+- `GET /api/installation-versions/?dashboard=<commit>` (platform admins only): which commit each part of this installation runs (the GateKeeper its own `OPENAGRI_COMMIT`, each registered service what it reports at its internal `<base URL>version`, the dashboard what it sends) and whether the latest successful image build on GitHub (`GK_UPDATE_SOURCE`) is newer with different files: `up_to_date`, `update_available` (with the number of commits) or `unknown` (with the reason). Read-only: updating stays on the server
 - `GET /api/installation-settings/service-keys/` (the services' account only, see `SERVICE_ACCOUNT_USERNAME`): the saved OpenWeatherMap key, for the weather service; `""` when none is saved, and the weather service then uses its own setting
 - `GET /api/whoami/`
 - `GET /api/farmcalendar-scopes/`
@@ -140,6 +141,12 @@ Optional second account for the services (`initial_setup` creates it when both a
 - `SERVICE_ACCOUNT_USERNAME`
 - `SERVICE_ACCOUNT_PASSWORD`
 - `SERVICE_ACCOUNT_EMAIL` (optional; default `<username>@service.invalid`, since e-mail addresses are unique per account)
+
+Version check (the dashboard's notice for platform admins that a newer version is available):
+
+- `OPENAGRI_COMMIT` — the commit the image was built from; the image build sets it (build argument), there is nothing to configure
+- `GK_CHECK_FOR_UPDATES` — `false` stops the GateKeeper from asking GitHub (at most every 6 hours, without credentials) for the latest builds; versions are still shown (default: on)
+- `GK_UPDATE_SOURCE` — the GitHub organisation whose images this installation runs (default: `openagri-eu`, used by the installer and the Bootstrap files)
 
 `SERVICE_ACCOUNT_USERNAME` (default `openagri_services`) is also the one account that may read the keys saved under the dashboard's Settings, Installation (`/api/installation-settings/service-keys/`). Set it to the account the weather service signs in with.
 
