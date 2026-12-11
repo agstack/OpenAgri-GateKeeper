@@ -62,7 +62,9 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          build-args: SOURCE_REPO=https://github.com/${{ github.repository }}
+          build-args: |
+            SOURCE_REPO=https://github.com/${{ github.repository }}
+            OPENAGRI_COMMIT=${{ github.sha }}
           platforms: linux/${{ matrix.arch }}
           push: true
           labels: org.opencontainers.image.revision=${{ github.sha }}

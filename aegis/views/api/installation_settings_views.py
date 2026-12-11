@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from aegis.models import InstallationSettings
 from aegis.permissions import IsPlatformSuperuser
+from aegis.services.versions import installation_versions
 from aegis.utils.secret_box import seal, unseal
 
 logger = logging.getLogger(__name__)
@@ -130,3 +131,14 @@ class ServiceKeysAPIView(APIView):
         row = InstallationSettings.current()
         return Response({"openweathermap_api_key": unseal(row.openweathermap_api_key) if row else ""},
                         headers=NO_STORE)
+
+
+class InstallationVersionsAPIView(APIView):
+    """GET /api/installation-versions/?dashboard=<commit>: the version each part of this installation runs and
+    whether a newer build is available (platform admins; read-only, nothing is changed). See aegis.services.versions.
+    """
+    permission_classes = [IsPlatformSuperuser]
+
+    def get(self, request):
+        """The installed parts, their commits and states ("up_to_date", "update_available" or "unknown")."""
+        return Response(installation_versions(request.query_params.get("dashboard", "")), headers=NO_STORE)
