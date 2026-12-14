@@ -13,7 +13,7 @@ django-simple-history==3.13.0
 djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
 drf-yasg==1.21.18
-idna==3.21
+idna==3.22
 inflection==0.6.1
 jwcrypto==1.6.3
 mysqlclient==2.3.2
