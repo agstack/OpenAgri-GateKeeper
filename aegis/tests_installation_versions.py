@@ -73,7 +73,7 @@ class InstallationVersionsTests(TestCase):
         self.assertEqual(parts["weather"]["commits_behind"], 3)
         self.assertEqual(parts["weather"]["running"], WEATHER_RUNNING)
         self.assertEqual(parts["weather"]["latest"], WEATHER_LATEST)
-        self.assertEqual(parts["weather"]["repository"], "https://github.com/openagri-eu/OpenAgri-WeatherService")
+        self.assertEqual(parts["weather"]["repository"], "https://github.com/agstack/OpenAgri-WeatherService")
         self.assertEqual(parts["pdm"]["state"], "unknown")
         self.assertIn("built before versions were recorded", parts["pdm"]["reason"])
         self.assertTrue(body["update_available"])

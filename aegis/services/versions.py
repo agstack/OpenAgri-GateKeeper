@@ -7,6 +7,10 @@ component's repository on GitHub (GATEKEEPER_UPDATE_SOURCE, openagri-eu by defau
 the Bootstrap files install) comes from a later commit whose files differ. A merge commit with the same files is not
 newer. GitHub is asked at most every 6 hours (GATEKEEPER_UPDATE_CHECK switches it off) and without credentials.
 
+The links shown go to the AgStack copy of each repository, which keeps the code for the long term. AgStack's
+repositories and openagri-eu's form one fork network on GitHub, so a commit that so far is only at openagri-eu (built
+and running) opens there too.
+
 Nothing here changes the installation: updating stays on the server (the installer's `update`).
 """
 import logging
@@ -22,6 +26,7 @@ from aegis.models import RegisteredService
 logger = logging.getLogger(__name__)
 
 GITHUB_API = "https://api.github.com"
+CODE_HOME = "https://github.com/agstack"   # where the repository links point (see above)
 BUILD_WORKFLOW = "docker-image.yml"   # "Docker Multi-Platform Builds" in every OpenAgri repository
 LATEST_SECONDS = 6 * 60 * 60          # how long GitHub's answer is kept
 FAILED_SECONDS = 60 * 60              # after GitHub couldn't answer, ask again after this
@@ -138,7 +143,7 @@ def installed_services():
 def _component(key, name, repository, running, check):
     part = {
         "key": key, "name": name,
-        "repository": f"https://github.com/{settings.GATEKEEPER_UPDATE_SOURCE}/{repository}",
+        "repository": f"{CODE_HOME}/{repository}",
         "running": running, "latest": None, "latest_date": None, "state": "unknown", "commits_behind": 0,
         "reason": "",
     }
