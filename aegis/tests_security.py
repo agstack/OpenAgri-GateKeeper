@@ -3,6 +3,8 @@ Security hardening tests: sign-in lockout (also per account), request rates of s
 renewal, client address behind proxies, refresh-token rotation, upload size, proxied error bodies, per-service action checks, time limits on calls to the
 services and the server limits that keep slow requests from blocking GateKeeper.
 """
+import time
+
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
@@ -614,9 +616,12 @@ class LogRedactionTests(SimpleTestCase):
 
 
 class ServerOptionsTests(SimpleTestCase):
+    def _limits(self, options):
+        return {k: v for k, v in options.items() if not k.startswith("trusted_proxy")}
+
     def test_defaults(self):
         self.assertEqual(
-            waitress_options({}),
+            self._limits(waitress_options({})),
             {"threads": 16, "channel_timeout": 60, "outbuf_high_watermark": 64 * 1024 * 1024},
         )
 
@@ -626,9 +631,76 @@ class ServerOptionsTests(SimpleTestCase):
             "GATEKEEPER_CHANNEL_TIMEOUT_SECONDS": "90",
             "GATEKEEPER_OUTPUT_BUFFER_MB": "32",
         })
-        self.assertEqual(options, {"threads": 24, "channel_timeout": 90, "outbuf_high_watermark": 32 * 1024 * 1024})
+        self.assertEqual(
+            self._limits(options),
+            {"threads": 24, "channel_timeout": 90, "outbuf_high_watermark": 32 * 1024 * 1024},
+        )
+
+    def test_the_proxy_in_front_is_trusted_for_the_client_address(self):
+        options = waitress_options({})
+        self.assertEqual(options["trusted_proxy"], "*")
+        self.assertEqual(options["trusted_proxy_count"], 1)
+        self.assertEqual(options["trusted_proxy_headers"], {"x-forwarded-for", "x-forwarded-proto"})
+        self.assertEqual(waitress_options({"GATEKEEPER_TRUSTED_PROXY_COUNT": "2"})["trusted_proxy_count"], 2)
+        self.assertEqual(waitress_options({"GATEKEEPER_TRUSTED_PROXY": "10.0.0.9"})["trusted_proxy"], "10.0.0.9")
+
+    def test_without_a_proxy_in_front_no_header_is_believed(self):
+        options = waitress_options({"GATEKEEPER_TRUSTED_PROXY_COUNT": "0"})
+        self.assertNotIn("trusted_proxy", options)
+        self.assertNotIn("trusted_proxy_headers", options)
 
     def test_unusable_values_fall_back_or_stay_positive(self):
         options = waitress_options({"GATEKEEPER_SERVER_THREADS": "lots", "GATEKEEPER_CHANNEL_TIMEOUT_SECONDS": "0"})
         self.assertEqual(options["threads"], 16)
         self.assertEqual(options["channel_timeout"], 1)
+
+
+class ClientAddressThroughTheProxyTests(SimpleTestCase):
+    """What a real waitress server does with X-Forwarded-For, which is what the counts depend on.
+
+    Without trusted_proxy, waitress throws the header away (clear_untrusted_proxy_headers), and every
+    request then looks like it comes from the proxy: one shared count for the whole internet.
+    """
+
+    def _address_seen_by_the_app(self, options):
+        import socket
+        import threading
+        import urllib.request
+        from waitress import serve
+
+        seen = {}
+
+        def app(environ, start_response):
+            seen["remote_addr"] = environ.get("REMOTE_ADDR")
+            seen["forwarded"] = environ.get("HTTP_X_FORWARDED_FOR")
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return [b"ok"]
+
+        with socket.socket() as probe:  # a free port, chosen by the operating system
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        server = threading.Thread(
+            target=serve, args=(app,), kwargs=dict(host="127.0.0.1", port=port, **options), daemon=True
+        )
+        server.start()
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"X-Forwarded-For": "203.0.113.9"})
+        for _ in range(50):  # the server needs a moment to listen
+            try:
+                urllib.request.urlopen(request, timeout=5).read()
+                break
+            except OSError:
+                time.sleep(0.1)
+        return seen
+
+    def test_the_client_address_arrives_through_the_proxy(self):
+        seen = self._address_seen_by_the_app(waitress_options({}))
+        self.assertEqual(seen.get("remote_addr"), "203.0.113.9")
+        self.assertEqual(seen.get("forwarded"), "203.0.113.9")
+        self.assertEqual(get_client_ip(Mock(META={
+            "REMOTE_ADDR": seen["remote_addr"], "HTTP_X_FORWARDED_FOR": seen["forwarded"]
+        })), "203.0.113.9")
+
+    def test_without_a_proxy_the_header_is_not_believed(self):
+        seen = self._address_seen_by_the_app(waitress_options({"GATEKEEPER_TRUSTED_PROXY_COUNT": "0"}))
+        self.assertEqual(seen.get("remote_addr"), "127.0.0.1")
+        self.assertIsNone(seen.get("forwarded"))
