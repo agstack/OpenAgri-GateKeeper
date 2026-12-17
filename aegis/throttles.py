@@ -12,6 +12,11 @@ Failed sign-ins are counted in five ways, each over LOGIN_THROTTLE_WINDOW_SECOND
   budget instead of each having their own. A name that matches no account is counted under the
   name, so every attempt costs the same work whether or not the account exists.
 
+A name whose password is published (GATEKEEPER_DEMO_SIGN_IN_NAMES, a demo account on a public
+sign-in page) keeps only the per-address count: nobody has to guess a password that is on the page,
+so counting failures per name could only serve to lock the account out for everyone it was given to.
+See is_demo_sign_in_name for the conditions.
+
 Reaching one of the first three limits refuses with a 429 that says when to try again. Reaching an
 account limit does not: the attempt is refused exactly like a wrong password, without checking the
 password, and counted like one, so that name runs into its own 429 after the usual number of tries.
@@ -91,19 +96,74 @@ def _normalize_identifier(identifier):
     return (identifier or "").strip().lower()
 
 
+# Passed as `account` when the caller has not looked the account up: it is then looked up here.
+_LOOK_UP = object()
+
+
+def _demo_names():
+    """The sign-in names whose password is published, from GATEKEEPER_DEMO_SIGN_IN_NAMES."""
+    return {
+        _normalize_identifier(name)
+        for name in getattr(settings, "GATEKEEPER_DEMO_SIGN_IN_NAMES", ())
+        if _normalize_identifier(name)
+    }
+
+
+def _account_is_demo(account):
+    """True when `account` is one named in GATEKEEPER_DEMO_SIGN_IN_NAMES, by either of its own names,
+    and may be exempt: it has to be read-only and neither a platform admin, a staff user nor a tenant
+    admin. An account that can change something, or see another tenant's data, keeps the full lockout
+    however it is named in the setting.
+    """
+    if account is None:
+        return False
+    own_names = {
+        _normalize_identifier(getattr(account, "username", "")),
+        _normalize_identifier(getattr(account, "email", "")),
+    }
+    if not own_names & _demo_names():
+        return False
+    if not getattr(account, "is_read_only", False):
+        return False
+    return not (
+        getattr(account, "is_superuser", False)
+        or getattr(account, "is_staff", False)
+        or getattr(account, "is_tenant_admin", False)
+    )
+
+
+def is_demo_sign_in_name(identifier, account=_LOOK_UP):
+    """True when failures with this name are counted per client address only.
+
+    Where the account is already known, it decides, so the account's counts are left alone whichever
+    of its names was typed. Where it is not, only a name in the setting is looked up: a query for
+    every sign-in would be wasted on names that cannot be the one on the page. A demo account whose
+    e-mail is not in the setting can therefore still have that e-mail locked out for a window, which
+    leaves the published name working; list both names to avoid even that.
+    """
+    normalized = _normalize_identifier(identifier)
+    if not normalized:
+        return False
+    if account is _LOOK_UP:
+        if normalized not in _demo_names():
+            return False
+        account = find_sign_in_account(identifier, sign_in_accounts())
+    return _account_is_demo(account)
+
+
 def _keys(request, identifier):
-    """The counts that refuse with a 429: per name and address, per name, per address."""
+    """The counts that refuse with a 429: per name and address, per name, per address.
+
+    A name whose password is published keeps the per-address count only (see is_demo_sign_in_name), so
+    wrong passwords from one address are still limited while the account stays usable from others.
+    """
     ip = get_client_ip(request)
     keys = {"ip": _cache_key("ip", ip)}
     normalized = _normalize_identifier(identifier)
-    if normalized:
+    if normalized and not is_demo_sign_in_name(identifier):
         keys["identifier"] = _cache_key("identifier", normalized)
         keys["pair"] = _cache_key("pair", f"{normalized}|{ip}")
     return keys
-
-
-# Passed as `account` when the caller has not looked the account up: it is then looked up here.
-_LOOK_UP = object()
 
 
 def _account_keys(request, identifier, account=_LOOK_UP):
@@ -114,6 +174,8 @@ def _account_keys(request, identifier, account=_LOOK_UP):
         return {}
     if account is _LOOK_UP:
         account = find_sign_in_account(identifier, sign_in_accounts())
+    if is_demo_sign_in_name(identifier, account):
+        return {}
     subject = f"account:{account.pk}" if account is not None else f"name:{normalized}"
     ip = get_client_ip(request)
     return {

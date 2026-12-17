@@ -150,6 +150,80 @@ class AccountLockoutTests(TestCase):
         self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 200)
 
 
+@override_settings(
+    LOGIN_THROTTLE_ATTEMPTS=5,
+    LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS=8,
+    LOGIN_THROTTLE_IP_ATTEMPTS=8,
+    LOGIN_THROTTLE_WINDOW_SECONDS=600,
+    GATEKEEPER_DEMO_SIGN_IN_NAMES=("demo", "demo@example.com"),
+)
+class DemoAccountLockoutTests(TestCase):
+    """A demo account whose password is published keeps only the per-address count, so a flood of
+    wrong passwords cannot take it away from the people it was given to."""
+
+    def setUp(self):
+        cache.clear()
+        caches["security"].clear()
+        self.client = APIClient()
+        get_user_model().objects.create_user(
+            username="demo", email="demo@example.com", password="Public-demo-1", is_read_only=True
+        )
+        get_user_model().objects.create_user(
+            username="farmer", email="farmer@example.com", password="Correct-horse-1"
+        )
+
+    def _login(self, username, password, ip="203.0.113.10"):
+        return self.client.post(
+            reverse("api_login"), {"username": username, "password": password}, format="json", REMOTE_ADDR=ip
+        )
+
+    def test_a_flood_of_wrong_passwords_leaves_the_demo_account_usable(self):
+        for i in range(30):
+            self.assertEqual(self._login("demo", "Wrong-demo-1", ip=f"198.51.100.{i + 1}").status_code, 401)
+        self.assertEqual(self._login("demo", "Public-demo-1", ip="203.0.113.77").status_code, 200)
+
+    def test_the_other_name_of_the_demo_account_does_not_pause_it_either(self):
+        for i in range(12):
+            self._login("demo@example.com", "Wrong-demo-1", ip=f"198.51.100.{i + 1}")
+        self.assertEqual(self._login("demo", "Public-demo-1", ip="203.0.113.77").status_code, 200)
+
+    def test_wrong_passwords_from_one_address_are_still_limited(self):
+        for _ in range(8):
+            self.assertEqual(self._login("demo", "Wrong-demo-1").status_code, 401)
+        self.assertEqual(self._login("demo", "Public-demo-1").status_code, 429)
+        # Only that address: everyone else still gets in.
+        self.assertEqual(self._login("demo", "Public-demo-1", ip="203.0.113.20").status_code, 200)
+
+    def test_an_account_that_can_change_data_keeps_the_lockout(self):
+        get_user_model().objects.filter(username="demo").update(is_read_only=False)
+        for _ in range(5):
+            self._login("demo", "Wrong-demo-1")
+        self.assertEqual(self._login("demo", "Public-demo-1").status_code, 429)
+
+    def test_a_read_only_tenant_admin_keeps_the_lockout(self):
+        get_user_model().objects.filter(username="demo").update(is_tenant_admin=True)
+        for _ in range(5):
+            self._login("demo", "Wrong-demo-1")
+        self.assertEqual(self._login("demo", "Public-demo-1").status_code, 429)
+
+    def test_a_name_in_the_setting_without_an_account_is_counted_as_usual(self):
+        with override_settings(GATEKEEPER_DEMO_SIGN_IN_NAMES=("nobody",)):
+            for _ in range(5):
+                self._login("nobody", "Wrong-demo-1")
+            self.assertEqual(self._login("nobody", "Wrong-demo-1").status_code, 429)
+
+    def test_other_accounts_are_unaffected(self):
+        for _ in range(5):
+            self._login("farmer", "Wrong-horse-1")
+        self.assertEqual(self._login("farmer", "Correct-horse-1").status_code, 429)
+
+    @override_settings(GATEKEEPER_DEMO_SIGN_IN_NAMES=())
+    def test_without_the_setting_the_demo_account_is_an_ordinary_account(self):
+        for _ in range(5):
+            self._login("demo", "Wrong-demo-1")
+        self.assertEqual(self._login("demo", "Public-demo-1").status_code, 429)
+
+
 class RequestRateTests(TestCase):
     """Sign-in and session renewal have their own rates, not the shared anonymous one."""
 

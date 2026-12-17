@@ -42,6 +42,18 @@ LOGIN_THROTTLE_WINDOW_SECONDS = int(os.getenv("LOGIN_THROTTLE_WINDOW_SECONDS", "
 # spraying). The wider limits are higher so one person cannot easily lock out another.
 LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IDENTIFIER_ATTEMPTS", "20"))
 LOGIN_THROTTLE_IP_ATTEMPTS = int(os.getenv("LOGIN_THROTTLE_IP_ATTEMPTS", "50"))
+# Sign-in names whose password is published, e.g. a demo account shown on a public sign-in page:
+# usernames or e-mail addresses, separated by commas. Failures with such a name are counted only per
+# client address, not per name or account, so a flood of wrong passwords cannot lock the account out
+# for everyone it was given to. Guessing a published password gains nothing, so there the lockout
+# could only serve to deny the account. A name here is exempt only while it belongs to an account
+# that exists and is read-only and is neither a platform admin, a staff user nor a tenant admin;
+# every other name is counted as usual. See aegis/throttles.py.
+GATEKEEPER_DEMO_SIGN_IN_NAMES = tuple(
+    value.strip()
+    for value in os.getenv("GATEKEEPER_DEMO_SIGN_IN_NAMES", "").split(",")
+    if value.strip()
+)
 # How many reverse proxies in front of GateKeeper add to X-Forwarded-For (1 for Traefik alone).
 # The client address is read that many entries from the right; entries further left are written
 # by the client and never trusted. 0 uses the socket address. Also used by DRF's throttles.
