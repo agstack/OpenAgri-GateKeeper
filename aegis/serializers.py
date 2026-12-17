@@ -77,16 +77,45 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             update_last_login(None, user)
 
         # Mint a fresh pair so we can safely add rjti and avoid re-parsing strings
-        # Note: get_token actually returns a RefreshToken; we cast to satisfy PyCharm.
-        refresh = cast(RefreshToken, self.get_token(self.user))
-        access = refresh.access_token  # AccessToken instance
+        return issue_token_pair(self.user)
 
-        # Tag access with the refresh's JTI so we can revoke all access minted from this refresh
-        access["rjti"] = str(refresh["jti"])
 
-        # Return strings as usual
-        return {
-            "success": True,
-            "access": str(access),
-            "refresh": str(refresh),
-        }
+def issue_token_pair(user, refresh_lifetime=None):
+    """A new access and refresh token for `user`, as the API sign-in returns them.
+
+    `refresh_lifetime` (a timedelta) shortens the refresh token, for a session that should not live as
+    long as an ordinary one, e.g. a demo sign-in. The outstanding-token record is moved with it, so
+    `flushexpiredtokens` still clears it at the right time.
+    """
+    # Note: get_token actually returns a RefreshToken; we cast to satisfy PyCharm.
+    refresh = cast(RefreshToken, CustomTokenObtainPairSerializer.get_token(user))
+    if refresh_lifetime is not None:
+        jti = str(refresh["jti"])
+        refresh.set_exp(lifetime=refresh_lifetime)
+        _move_outstanding_token(jti, refresh["exp"])
+    access = refresh.access_token  # AccessToken instance
+
+    # Tag access with the refresh's JTI so we can revoke all access minted from this refresh
+    access["rjti"] = str(refresh["jti"])
+
+    # Return strings as usual
+    return {
+        "success": True,
+        "access": str(access),
+        "refresh": str(refresh),
+    }
+
+
+def _move_outstanding_token(jti, expires_at_epoch):
+    """Give the saved copy of a refresh token the expiry the token itself now has.
+
+    SimpleJWT writes the record when the token is made, with the lifetime from the settings; a token
+    shortened afterwards would otherwise be listed as expiring a month later and kept that long.
+    Does nothing where the token-blacklist app is not installed.
+    """
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+        from rest_framework_simplejwt.utils import datetime_from_epoch
+    except ImportError:  # pragma: no cover - the app is installed in every supported setup
+        return
+    OutstandingToken.objects.filter(jti=jti).update(expires_at=datetime_from_epoch(expires_at_epoch))

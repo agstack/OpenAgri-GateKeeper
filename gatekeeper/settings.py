@@ -54,6 +54,20 @@ GATEKEEPER_DEMO_SIGN_IN_NAMES = tuple(
     for value in os.getenv("GATEKEEPER_DEMO_SIGN_IN_NAMES", "").split(",")
     if value.strip()
 )
+# The account a passwordless demo sign-in (POST /api/demo-login/) signs in as: its username or e-mail.
+# Unset, the endpoint answers 404 and nothing can use it, which is how every installation without a
+# public demo runs. A public demo whose password is printed on its sign-in page can be read by anyone,
+# so this gives a demo visitor a session without there being a password at all. The account must exist,
+# be active, be read-only, and be neither a platform admin, a staff user nor a tenant admin; otherwise
+# the endpoint refuses and writes why in the log, so a wrong name here cannot hand out an account that
+# may change data. See aegis/views/api/auth_views.py.
+GATEKEEPER_DEMO_ACCOUNT = os.getenv("GATEKEEPER_DEMO_ACCOUNT", "").strip()
+# Demo sign-ins per client address, refused ones included. Low on purpose: a visitor clicks once or
+# twice, while a bot would otherwise take sessions without end.
+GATEKEEPER_DEMO_LOGIN_RATE = os.getenv("GATEKEEPER_DEMO_LOGIN_RATE", "20/hour")
+# How long a demo session can be renewed for, in days (the access token keeps JWT_ACCESS_TOKEN_MINUTES).
+# Short, because every demo sign-in leaves a refresh token behind and nobody looking around needs a month.
+GATEKEEPER_DEMO_REFRESH_DAYS = max(1, int(os.getenv("GATEKEEPER_DEMO_REFRESH_DAYS", "1")))
 # How many reverse proxies in front of GateKeeper add to X-Forwarded-For (1 for Traefik alone).
 # The client address is read that many entries from the right; entries further left are written
 # by the client and never trusted. 0 uses the socket address. Also used by DRF's throttles.
@@ -512,6 +526,7 @@ REST_FRAMEWORK = {
         'anon': '100/hour',
         'register': GATEKEEPER_REGISTRATION_RATE,
         'login': GATEKEEPER_LOGIN_RATE,
+        'demo_login': GATEKEEPER_DEMO_LOGIN_RATE,
         'token_refresh': GATEKEEPER_TOKEN_REFRESH_RATE,
         'token_refresh_invalid': GATEKEEPER_INVALID_TOKEN_REFRESH_RATE,
     },

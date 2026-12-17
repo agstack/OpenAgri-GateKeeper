@@ -12,8 +12,8 @@ from django.urls import path, re_path
 from aegis.views import LoginView, RegisterView, WhoAmIView
 from aegis.views.home_view import HomeView
 from aegis.views.api.auth_views import (
-    LoginAPIView, LogoutAPIView, RegisterAPIView, TokenRefreshAPIView, TokenValidationAPIView, MeAPIView,
-    FarmCalendarScopeAPIView, FarmCalendarCatalogAPIView
+    DemoLoginAPIView, LoginAPIView, LogoutAPIView, RegisterAPIView, TokenRefreshAPIView, TokenValidationAPIView,
+    MeAPIView, FarmCalendarScopeAPIView, FarmCalendarCatalogAPIView
 )
 from aegis.views.api.service_registry_views import (ServiceDirectoryAPIView, RegisterServiceAPIView,
                                                     DeleteServiceAPIView, NewReverseProxyAPIView)
@@ -63,6 +63,7 @@ urlpatterns = [
          name='api_installation_service_keys'),
     path('api/installation-versions/', InstallationVersionsAPIView.as_view(), name='api_installation_versions'),
     path('api/login/', LoginAPIView.as_view(), name='api_login'),
+    path('api/demo-login/', DemoLoginAPIView.as_view(), name='api_demo_login'),
     path('api/logout/', LogoutAPIView.as_view(), name='api_logout'),
     path('api/register/', RegisterAPIView.as_view(), name='api_register'),
     path('api/validate_token/', TokenValidationAPIView.as_view(), name='validate_token'),

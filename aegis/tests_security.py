@@ -3,6 +3,7 @@ Security hardening tests: sign-in lockout (also per account), request rates of s
 renewal, client address behind proxies, refresh-token rotation, upload size, proxied error bodies, per-service action checks, time limits on calls to the
 services and the server limits that keep slow requests from blocking GateKeeper.
 """
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import requests
@@ -222,6 +223,103 @@ class DemoAccountLockoutTests(TestCase):
         for _ in range(5):
             self._login("demo", "Wrong-demo-1")
         self.assertEqual(self._login("demo", "Public-demo-1").status_code, 429)
+
+
+@override_settings(GATEKEEPER_DEMO_ACCOUNT="demo", GATEKEEPER_DEMO_REFRESH_DAYS=1)
+class DemoSignInTests(TestCase):
+    """POST /api/demo-login/ hands out a session on the demo account, with no password anywhere."""
+
+    def setUp(self):
+        cache.clear()
+        caches["security"].clear()
+        self.client = APIClient()
+        self.demo = get_user_model().objects.create_user(
+            username="demo", email="demo@example.com", password="Not-published-1", is_read_only=True
+        )
+
+    def _demo_login(self, ip="203.0.113.10"):
+        return self.client.post(reverse("api_demo_login"), {}, format="json", REMOTE_ADDR=ip)
+
+    def _rates(self, **rates):
+        return patch.dict(SimpleRateThrottle.THROTTLE_RATES, rates)
+
+    def test_it_hands_out_a_session_that_works(self):
+        answer = self._demo_login()
+        self.assertEqual(answer.status_code, 200)
+        body = answer.json()
+        self.assertTrue(body["access"] and body["refresh"])
+        me = self.client.get(
+            reverse("api_me"), HTTP_AUTHORIZATION=f"Bearer {body['access']}", REMOTE_ADDR="203.0.113.10"
+        )
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["user"]["username"], "demo")
+        self.assertIs(me.json()["user"]["is_read_only"], True)
+
+    def test_the_session_is_renewable_for_a_day_not_a_month(self):
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        refresh = RefreshToken(self._demo_login().json()["refresh"])
+        lifetime = datetime.fromtimestamp(refresh["exp"], tz=timezone.utc) - datetime.now(timezone.utc)
+        self.assertLess(lifetime, timedelta(days=1, minutes=1))
+        self.assertGreater(lifetime, timedelta(hours=23))
+        # The saved copy expires with it, so flushexpiredtokens clears it after a day as well.
+        saved = OutstandingToken.objects.get(jti=str(refresh["jti"]))
+        self.assertLess(saved.expires_at, datetime.now(timezone.utc) + timedelta(days=1, minutes=1))
+        # And it really renews a session.
+        renewed = self.client.post(
+            reverse("token_refresh"), {"refresh": str(refresh)}, format="json", REMOTE_ADDR="203.0.113.10"
+        )
+        self.assertEqual(renewed.status_code, 200)
+
+    def test_a_password_is_not_needed_at_all(self):
+        self.demo.set_unusable_password()
+        self.demo.save()
+        self.assertEqual(self._demo_login().status_code, 200)
+        # And nobody can sign in as it with a password either.
+        refused = self.client.post(
+            reverse("api_login"), {"username": "demo", "password": "Not-published-1"},
+            format="json", REMOTE_ADDR="203.0.113.10",
+        )
+        self.assertEqual(refused.status_code, 401)
+
+    @override_settings(GATEKEEPER_DEMO_ACCOUNT="")
+    def test_without_the_setting_the_route_is_not_there(self):
+        self.assertEqual(self._demo_login().status_code, 404)
+
+    def test_an_account_that_can_change_data_is_never_handed_out(self):
+        for field in ("is_read_only", "is_staff", "is_superuser", "is_tenant_admin", "is_active"):
+            with self.subTest(field=field):
+                # is_read_only off, or any kind of administrator, or not active.
+                value = field in ("is_staff", "is_superuser", "is_tenant_admin")
+                get_user_model().objects.filter(username="demo").update(**{field: value})
+                answer = self._demo_login()
+                self.assertEqual(answer.status_code, 503)
+                self.assertNotIn("access", answer.json())
+                get_user_model().objects.filter(username="demo").update(
+                    is_read_only=True, is_staff=False, is_superuser=False, is_tenant_admin=False, is_active=True
+                )
+
+    @override_settings(GATEKEEPER_DEMO_ACCOUNT="nobody")
+    def test_a_name_without_an_account_refuses_and_says_nothing(self):
+        answer = self._demo_login()
+        self.assertEqual(answer.status_code, 503)
+        self.assertEqual(answer.json()["detail"], "The demo account is not available.")
+
+    def test_only_by_posting(self):
+        self.assertEqual(self.client.get(reverse("api_demo_login")).status_code, 405)
+
+    def test_sessions_are_limited_per_address(self):
+        with self._rates(demo_login="2/hour"):
+            self.assertEqual(self._demo_login().status_code, 200)
+            self.assertEqual(self._demo_login().status_code, 200)
+            refused = self._demo_login()
+            self.assertEqual(refused.status_code, 429)
+            self.assertIn("Retry-After", refused)
+            self.assertEqual(self._demo_login(ip="203.0.113.20").status_code, 200)
+
+    def test_the_default_rate(self):
+        self.assertEqual(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["demo_login"], "20/hour")
 
 
 class RequestRateTests(TestCase):

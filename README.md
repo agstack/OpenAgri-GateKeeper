@@ -63,6 +63,7 @@ Admin types:
 GK exposes:
 
 - `POST /api/login/`
+- `POST /api/demo-login/` — a session on the public demo account without a password, for a sign-in page's "demo" button (answers `404` where `GATEKEEPER_DEMO_ACCOUNT` is unset, which is every installation without a public demo; body ignored)
 - `POST /api/logout/`
 - `POST /api/register/` (refused with `403` when `GK_ALLOW_REGISTRATION=false`)
 - `POST /api/token/refresh/`
@@ -180,6 +181,9 @@ Requests and registration:
 - `GATEKEEPER_OUTPUT_BUFFER_MB` — how much of an answer may wait for a slow browser before the thread pauses for it (default 64). Above 1 MB waitress keeps it in a temporary file, not in memory, so large lists no longer tie up a thread while a phone downloads them.
 - `GATEKEEPER_REGISTRATION_RATE` — new accounts per client address through `/api/register/` (default `10/hour`)
 - `GATEKEEPER_LOGIN_RATE` — sign-in requests per client address through `/api/login/` (default `60/minute`). Counted apart from other requests, so session renewals cannot use up sign-ins; wrong passwords are limited by the lockout above.
+- `GATEKEEPER_DEMO_ACCOUNT` — the account a passwordless demo sign-in (`POST /api/demo-login/`) hands out: its username or e-mail (default: none, and then the route answers `404`). For a public demo: a password printed on a sign-in page can be read by anyone who opens it, so with this there is none to print, and the page needs no credentials in its code. The account must exist, be active, be read-only, and be neither a platform admin, a staff user nor a tenant admin; otherwise the endpoint answers `503` and the log says why, so a wrong name here cannot hand out an account that may change data. With it set, the account's password can be made unusable, and `GATEKEEPER_DEMO_SIGN_IN_NAMES` is then no longer needed.
+- `GATEKEEPER_DEMO_LOGIN_RATE` — demo sign-ins per client address (default `20/hour`), counting refused ones. One visitor clicks once or twice; this is what stops a bot taking sessions without end.
+- `GATEKEEPER_DEMO_REFRESH_DAYS` — how long a demo session can be renewed for (default 1 day, against the usual `JWT_REFRESH_TOKEN_DAYS`). Each sign-in leaves a refresh token behind, so a demo's are kept short; the access token keeps `JWT_ACCESS_TOKEN_MINUTES`.
 - `GATEKEEPER_TOKEN_REFRESH_RATE` — session renewals through `/api/token/refresh/` per account, read from the refresh token (default `120/hour`), so people behind one address (an event, an office) don't use up each other's renewals
 - `GATEKEEPER_INVALID_TOKEN_REFRESH_RATE` — renewals whose refresh token is not genuine (malformed, expired, signed with another key), per client address (default `300/hour`)
 - `GATEKEEPER_USER_RATE` — requests per signed-in account over all services and the proxy (default `10000/day`). Everyone on a shared account (reviewers, an event) counts towards the same total, so raise it where one is handed out.

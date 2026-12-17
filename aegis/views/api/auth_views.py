@@ -21,14 +21,16 @@ from datetime import datetime, timezone
 
 from aegis.forms import UserRegistrationForm
 from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache, InstallationSettings
-from aegis.serializers import CustomTokenObtainPairSerializer
+from aegis.auth_backends import find_sign_in_account, sign_in_accounts
+from aegis.serializers import CustomTokenObtainPairSerializer, issue_token_pair
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
 from aegis.services.farmcalendar import is_farmcalendar
 from aegis.throttles import (
     TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
-    register_login_failure,
+    get_client_ip, register_login_failure,
 )
+from datetime import timedelta as _timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,66 @@ class LoginAPIView(TokenObtainPairView):
         elif response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED}:
             register_login_failure(request, identifier=identifier)
         return response
+
+
+DEMO_UNAVAILABLE_MESSAGE = "The demo account is not available."
+
+
+def demo_account_refusal(account):
+    """Why this account may not be handed out by the demo sign-in, or None when it may.
+
+    An account that can change something, or that administers anything, is never handed out, however
+    GATEKEEPER_DEMO_ACCOUNT names it: the whole point is that anyone at all may use it.
+    """
+    if account is None:
+        return "no account of that name"
+    if not getattr(account, "is_active", False) or getattr(account, "status", 1) != 1:
+        return "the account is not active"
+    if not getattr(account, "is_read_only", False):
+        return "the account is not read-only"
+    if getattr(account, "is_superuser", False) or getattr(account, "is_staff", False):
+        return "the account is a platform admin or staff user"
+    if getattr(account, "is_tenant_admin", False):
+        return "the account is a tenant admin"
+    return None
+
+
+@method_decorator(never_cache, name='dispatch')
+class DemoLoginAPIView(APIView):
+    """POST /api/demo-login/: a session on the demo account, without a password.
+
+    For a public demo that is meant for everyone: a password printed on a sign-in page can be read by
+    anyone who opens the page, so there is none to print. Open to anyone, with a rate limit per client
+    address, and the session can be renewed for GATEKEEPER_DEMO_REFRESH_DAYS rather than the usual month.
+
+    Where GATEKEEPER_DEMO_ACCOUNT is unset — every installation that has no public demo — the route
+    answers 404, as if it did not exist.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "demo_login"
+
+    def post(self, request, *args, **kwargs):
+        name = (getattr(settings, "GATEKEEPER_DEMO_ACCOUNT", "") or "").strip()
+        if not name:
+            raise drf_exceptions.NotFound()
+        account = find_sign_in_account(name, sign_in_accounts())
+        refusal = demo_account_refusal(account)
+        if refusal is not None:
+            # A setting that names the wrong account: say nothing about it to the caller, everything to
+            # the operator.
+            logger.warning("Demo sign-in refused: %s (GATEKEEPER_DEMO_ACCOUNT=%r)", refusal, name)
+            return Response(
+                {"success": False, "detail": DEMO_UNAVAILABLE_MESSAGE, "error": DEMO_UNAVAILABLE_MESSAGE},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        days = max(1, int(getattr(settings, "GATEKEEPER_DEMO_REFRESH_DAYS", 1)))
+        tokens = issue_token_pair(account, refresh_lifetime=_timedelta(days=days))
+        # Not update_last_login: every sign-in would write to the one account's row. The log line is the
+        # record of who came in and when.
+        logger.info("Demo sign-in as %s from %s", account.username, get_client_ip(request))
+        return Response(tokens, status=status.HTTP_200_OK)
 
 
 @method_decorator(never_cache, name='dispatch')
