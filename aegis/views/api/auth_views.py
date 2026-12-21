@@ -89,7 +89,7 @@ class LoginAPIView(TokenObtainPairView):
         # Where reCAPTCHA is on, a sign-in that cannot show it is a person stops here, before the
         # password is looked at. Not counted as a failed sign-in: that would be a cheap way to lock
         # an account out without ever guessing at it.
-        refused_by_recaptcha = recaptcha_refusal(request.data.get("recaptcha"), get_client_ip(request))
+        refused_by_recaptcha = recaptcha_refusal(request)
         if refused_by_recaptcha is not None:
             logger.info("Sign-in stopped by reCAPTCHA from %s: %s", get_client_ip(request), refused_by_recaptcha)
             return Response(

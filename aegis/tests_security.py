@@ -334,11 +334,12 @@ class RecaptchaTests(TestCase):
         self.client = APIClient()
         get_user_model().objects.create_user(username="farmer", password="Correct-horse-1")
 
-    def _login(self, recaptcha="a-token", password="Correct-horse-1"):
+    def _login(self, recaptcha="a-token", password="Correct-horse-1", through_the_proxy=True):
         body = {"username": "farmer", "password": password}
         if recaptcha is not None:
             body["recaptcha"] = recaptcha
-        return self.client.post(reverse("api_login"), body, format="json", REMOTE_ADDR="203.0.113.10")
+        extra = {"HTTP_X_FORWARDED_FOR": "203.0.113.10"} if through_the_proxy else {}
+        return self.client.post(reverse("api_login"), body, format="json", REMOTE_ADDR="172.29.0.4", **extra)
 
     def _google_says(self, **answer):
         return patch("aegis.services.recaptcha.requests.post", return_value=Mock(json=lambda: answer))
@@ -375,6 +376,19 @@ class RecaptchaTests(TestCase):
     def test_google_being_down_does_not_shut_everyone_out(self):
         with patch("aegis.services.recaptcha.requests.post", side_effect=requests.Timeout("no answer")):
             self.assertEqual(self._login().status_code, 200)
+
+    def test_a_service_signing_in_from_inside_is_not_asked_for_one(self):
+        """What took FMIS down on 21 December: the services sign in at every start and have no browser."""
+        with patch("aegis.services.recaptcha.requests.post") as posted:
+            self.assertEqual(self._login(recaptcha=None, through_the_proxy=False).status_code, 200)
+        posted.assert_not_called()
+
+    @override_settings(GATEKEEPER_TRUSTED_PROXY_COUNT=0)
+    def test_with_no_proxy_in_front_nobody_is_let_through_that_way(self):
+        """Without a proxy adding the header, its absence means nothing and everyone is asked."""
+        with patch("aegis.services.recaptcha.requests.post") as posted:
+            self.assertEqual(self._login(recaptcha=None, through_the_proxy=False).status_code, 400)
+        posted.assert_not_called()
 
     @override_settings(GATEKEEPER_RECAPTCHA_SECRET="")
     def test_without_a_secret_nothing_is_checked(self):
