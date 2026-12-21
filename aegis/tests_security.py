@@ -324,6 +324,65 @@ class DemoSignInTests(TestCase):
         self.assertEqual(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["demo_login"], "20/hour")
 
 
+@override_settings(GATEKEEPER_RECAPTCHA_SECRET="a-secret", GATEKEEPER_RECAPTCHA_MIN_SCORE=0.5)
+class RecaptchaTests(TestCase):
+    """Where reCAPTCHA is on, a sign-in has to bring a token Google likes."""
+
+    def setUp(self):
+        cache.clear()
+        caches["security"].clear()
+        self.client = APIClient()
+        get_user_model().objects.create_user(username="farmer", password="Correct-horse-1")
+
+    def _login(self, recaptcha="a-token", password="Correct-horse-1"):
+        body = {"username": "farmer", "password": password}
+        if recaptcha is not None:
+            body["recaptcha"] = recaptcha
+        return self.client.post(reverse("api_login"), body, format="json", REMOTE_ADDR="203.0.113.10")
+
+    def _google_says(self, **answer):
+        return patch("aegis.services.recaptcha.requests.post", return_value=Mock(json=lambda: answer))
+
+    def test_a_good_token_signs_in(self):
+        with self._google_says(success=True, action="login", score=0.9) as posted:
+            self.assertEqual(self._login().status_code, 200)
+        self.assertEqual(posted.call_args.kwargs["data"]["secret"], "a-secret")
+        self.assertEqual(posted.call_args.kwargs["data"]["remoteip"], "203.0.113.10")
+
+    def test_what_google_turns_down(self):
+        for answer in (
+            {"success": False, "error-codes": ["timeout-or-duplicate"]},
+            {"success": True, "action": "register", "score": 0.9},  # a token made for another page
+            {"success": True, "action": "login", "score": 0.1},     # too likely a bot
+            {"success": True, "action": "login"},                   # a v2 key: no score
+        ):
+            with self.subTest(answer=answer), self._google_says(**answer):
+                self.assertEqual(self._login().status_code, 400)
+
+    def test_no_token_never_reaches_the_password(self):
+        with patch("aegis.services.recaptcha.requests.post") as posted:
+            self.assertEqual(self._login(recaptcha=None).status_code, 400)
+            self.assertEqual(self._login(recaptcha="  ").status_code, 400)
+        posted.assert_not_called()
+
+    def test_being_stopped_does_not_use_up_the_lockout(self):
+        with self._google_says(success=True, action="login", score=0.1):
+            for _ in range(10):
+                self.assertEqual(self._login().status_code, 400)
+        with self._google_says(success=True, action="login", score=0.9):
+            self.assertEqual(self._login().status_code, 200)
+
+    def test_google_being_down_does_not_shut_everyone_out(self):
+        with patch("aegis.services.recaptcha.requests.post", side_effect=requests.Timeout("no answer")):
+            self.assertEqual(self._login().status_code, 200)
+
+    @override_settings(GATEKEEPER_RECAPTCHA_SECRET="")
+    def test_without_a_secret_nothing_is_checked(self):
+        with patch("aegis.services.recaptcha.requests.post") as posted:
+            self.assertEqual(self._login(recaptcha=None).status_code, 200)
+        posted.assert_not_called()
+
+
 class RequestRateTests(TestCase):
     """Sign-in and session renewal have their own rates, not the shared anonymous one."""
 

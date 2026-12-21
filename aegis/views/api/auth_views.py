@@ -26,6 +26,7 @@ from aegis.serializers import CustomTokenObtainPairSerializer, issue_token_pair
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
 from aegis.services.farmcalendar import is_farmcalendar
+from aegis.services.recaptcha import refusal as recaptcha_refusal
 from aegis.throttles import (
     TokenRefreshAccountThrottle, TokenRefreshInvalidThrottle, check_login_allowed, clear_login_failures,
     get_client_ip, register_login_failure,
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 NOT_A_JSON_OBJECT_MESSAGE = "The request body must be a JSON object."
+RECAPTCHA_MESSAGE = ("The sign-in could not be checked. Reload the page and try again, and allow www.google.com if your browser blocks it.")
 
 
 def _not_a_json_object(request):
@@ -83,6 +85,17 @@ class LoginAPIView(TokenObtainPairView):
             )
             response["Retry-After"] = str(retry_after)
             return response
+
+        # Where reCAPTCHA is on, a sign-in that cannot show it is a person stops here, before the
+        # password is looked at. Not counted as a failed sign-in: that would be a cheap way to lock
+        # an account out without ever guessing at it.
+        refused_by_recaptcha = recaptcha_refusal(request.data.get("recaptcha"), get_client_ip(request))
+        if refused_by_recaptcha is not None:
+            logger.info("Sign-in stopped by reCAPTCHA from %s: %s", get_client_ip(request), refused_by_recaptcha)
+            return Response(
+                {"success": False, "detail": RECAPTCHA_MESSAGE, "error": RECAPTCHA_MESSAGE},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             response = super().post(request, *args, **kwargs)

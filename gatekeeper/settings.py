@@ -62,6 +62,14 @@ GATEKEEPER_DEMO_SIGN_IN_NAMES = tuple(
 # the endpoint refuses and writes why in the log, so a wrong name here cannot hand out an account that
 # may change data. See aegis/views/api/auth_views.py.
 GATEKEEPER_DEMO_ACCOUNT = os.getenv("GATEKEEPER_DEMO_ACCOUNT", "").strip()
+# reCAPTCHA v3 on the API sign-in: the secret key that goes with the site key the User Dashboard
+# shows (VITE_RECAPTCHA_SITE_KEY). Unset, nothing is checked and sign-in is as it was, which is how
+# every installation that does not want Google in its sign-in page runs. The dashboard's key alone
+# would stop nobody: a bot posts to /api/login/ and never opens the page.
+GATEKEEPER_RECAPTCHA_SECRET = os.getenv("GATEKEEPER_RECAPTCHA_SECRET", "").strip()
+# Google scores each visitor from 0.0 (a bot) to 1.0 (a person); below this the sign-in is refused
+# without the password being looked at. 0.5 is Google's own suggestion.
+GATEKEEPER_RECAPTCHA_MIN_SCORE = float(os.getenv("GATEKEEPER_RECAPTCHA_MIN_SCORE", "0.5"))
 # Demo sign-ins per client address, refused ones included. Low on purpose: a visitor clicks once or
 # twice, while a bot would otherwise take sessions without end.
 GATEKEEPER_DEMO_LOGIN_RATE = os.getenv("GATEKEEPER_DEMO_LOGIN_RATE", "20/hour")
