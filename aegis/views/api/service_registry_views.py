@@ -522,6 +522,12 @@ def _route(call: _ProxyCall) -> Optional[JsonResponse]:
                     service_name, endpoint)
         return JsonResponse({'error': 'Invalid path format.'}, status=400)
 
+    # "." and ".." match a {placeholder} segment, and the HTTP library resolves them before sending, so
+    # "openagri-report/../" would reach the service as the parent path, registered or not.
+    if any(part in (".", "..") for part in path_parts):
+        LOG.warning("[GK][dispatch_request] dot segment in path -> 400 svc=%s endpoint=%s", service_name, endpoint)
+        return JsonResponse({'error': 'Invalid path format.'}, status=400)
+
     # Prefer an exact endpoint match over a templated one, and pick a row
     # whose methods allow this request, so overlapping literal/template
     # registrations (e.g. '.../irrigation-report/' vs '.../{report_id}/')

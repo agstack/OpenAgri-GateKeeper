@@ -3,8 +3,6 @@
 
 import logging
 
-import requests
-
 from django.contrib import messages
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -14,13 +12,14 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.generic.edit import FormView
 
-from rest_framework import status
+from rest_framework.exceptions import AuthenticationFailed, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from urllib.parse import urlencode, urlparse, urlunparse, parse_qs
 
 from aegis.forms import UserLoginForm, UserRegistrationForm
+from aegis.serializers import CustomTokenObtainPairSerializer
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.throttles import check_login_allowed, clear_login_failures, register_login_failure
 
@@ -42,7 +41,7 @@ def token_destination(next_value):
 
 @method_decorator(never_cache, name='dispatch')
 class LoginView(FormView):
-    """Sign-in page at /login/: signs in through GateKeeper's /api/login/ and hands the tokens on."""
+    """Sign-in page at /login/: checks the password the way /api/login/ does and hands the tokens on."""
     template_name = "auth/login.html"
     form_class = UserLoginForm
     success_url = reverse_lazy('home')
@@ -85,42 +84,35 @@ class LoginView(FormView):
                 form.add_error(None, f"Too many login attempts. Try again in {retry_after} seconds.")
                 return self.render_to_response(self.get_context_data(form=form))
 
-            login_url = f"{settings.INTERNAL_GK_URL}api/login/"
-
+            # The password is checked here, in this process, with the serializer /api/login/ uses. A request to
+            # GateKeeper's own API would hold a second server thread for the whole call (sixteen sign-ins at once
+            # left nothing to answer them with) and count a failure twice: once under the browser's address and
+            # once under GateKeeper's own.
+            serializer = CustomTokenObtainPairSerializer(
+                data={"username": username, "password": password}, context={"request": request}
+            )
             try:
-                response = requests.post(
-                    login_url,
-                    data={"username": username, "password": password},
-                    timeout=(settings.GATEKEEPER_UPSTREAM_CONNECT_TIMEOUT, settings.GATEKEEPER_UPSTREAM_READ_TIMEOUT),
-                )
-            except requests.RequestException:
-                LOG.exception("Sign-in form: could not reach the GateKeeper API at %s", login_url)
-                form.add_error(None, "Sign-in is not available right now. Please try again in a moment.")
+                serializer.is_valid(raise_exception=True)
+            except (AuthenticationFailed, DRFValidationError):
+                register_login_failure(request, identifier=username)
+                form.add_error(None, "Invalid credentials")
                 return self.render_to_response(self.get_context_data(form=form))
 
-            if response.status_code == status.HTTP_200_OK:
-                data = response.json()
-                access_token = data["access"]
-                refresh_token = data["refresh"]
-                clear_login_failures(request, identifier=username)
+            tokens = serializer.validated_data
+            clear_login_failures(request, identifier=username)
 
-                # The service's post_auth address, with the tokens added to its query string
-                url_parts = list(urlparse(destination))
-                query = parse_qs(url_parts[4])  # Parse the existing query string
+            # The service's post_auth address, with the tokens added to its query string
+            url_parts = list(urlparse(destination))
+            query = parse_qs(url_parts[4])  # Parse the existing query string
 
-                query["access_token"] = access_token
-                query["refresh_token"] = refresh_token
-                url_parts[4] = urlencode(query, doseq=True)
+            query["access_token"] = tokens["access"]
+            query["refresh_token"] = tokens["refresh"]
+            url_parts[4] = urlencode(query, doseq=True)
 
-                # Final redirect URL with tokens
-                redirect_url = urlunparse(url_parts)
+            # Final redirect URL with tokens
+            redirect_url = urlunparse(url_parts)
 
-                return HttpResponseRedirect(redirect_url)
-
-            else:
-                if response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED, status.HTTP_429_TOO_MANY_REQUESTS}:
-                    register_login_failure(request, identifier=username)
-                form.add_error(None, "Invalid credentials")
+            return HttpResponseRedirect(redirect_url)
 
         return self.render_to_response(self.get_context_data(form=form))
 

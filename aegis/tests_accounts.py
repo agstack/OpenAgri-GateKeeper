@@ -271,3 +271,25 @@ class NonObjectBodyTests(_AccountTestCase):
         )
 
         self.assertEqual(self._signed_in_as(response), "12345")
+
+
+class TokenCheckAfterSignOutTests(_AccountTestCase):
+    """/api/validate_token/ gives the services the same answer as GateKeeper's own endpoints after a sign-out."""
+
+    def setUp(self):
+        super().setUp()
+        get_user_model().objects.create_user(username="leaver", email="leaver@example.com", password="Correct-horse-1")
+
+    def _check(self, token):
+        return self.client.post(reverse("validate_token"), {"token": token, "token_type": "access"}, format="json")
+
+    def test_a_signed_out_access_token_is_no_longer_valid(self):
+        tokens = self._login("leaver", "Correct-horse-1").json()
+        self.assertEqual(self._check(tokens["access"]).status_code, 200)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        signed_out = self.client.post(reverse("api_logout"), {"refresh": tokens["refresh"]}, format="json")
+        self.assertEqual(signed_out.status_code, 200, signed_out.content)
+        self.client.credentials()
+
+        self.assertEqual(self._check(tokens["access"]).status_code, 400)

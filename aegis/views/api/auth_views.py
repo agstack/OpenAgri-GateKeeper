@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from aegis.forms import UserRegistrationForm
 from aegis.models import BlacklistedRefresh, BlacklistedAccess, FarmCalendarResourceCache, InstallationSettings
 from aegis.auth_backends import find_sign_in_account, sign_in_accounts
+from aegis.authentication import JWTAuthenticationWithDenylist
 from aegis.serializers import CustomTokenObtainPairSerializer, issue_token_pair
 from aegis.services.auth_services import REGISTRATION_CLOSED_MESSAGE, register_user
 from aegis.services.entitlement_service import resolve_service_entitlements_for_user, only_installed
@@ -311,9 +312,15 @@ class LogoutAPIView(APIView):
 
 
 class TokenValidationAPIView(APIView):
-    """POST /api/validate_token/: says whether an access or refresh token is valid; open to anyone."""
+    """POST /api/validate_token/: says whether an access or refresh token is valid; open to anyone.
+
+    An access token signed out at /api/logout/ is not valid, as GateKeeper's own endpoints already say. Not
+    rate-limited: Pest and Disease, Irrigation and Reporting check every request's token here, each from one
+    address, and the shared anonymous rate (100 an hour) would refuse them on a busy afternoon.
+    """
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def post(self, request):
         """
@@ -331,7 +338,7 @@ class TokenValidationAPIView(APIView):
 
         try:
             if token_type == "access":
-                token_instance = AccessToken(token)
+                token_instance = JWTAuthenticationWithDenylist().get_validated_token(token)
             elif token_type == "refresh":
                 token_instance = RefreshToken(token)
             else:
@@ -341,7 +348,7 @@ class TokenValidationAPIView(APIView):
             # Get expiration time
             expiration_time = token_instance["exp"]
 
-        except TokenError as e:
+        except (TokenError, InvalidToken) as e:
             # Check if the error is due to an expired token
             if "token is expired" in str(e).lower():
                 return Response({"error": f"{token_type.capitalize()} token has expired"},

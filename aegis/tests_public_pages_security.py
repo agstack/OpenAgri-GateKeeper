@@ -3,11 +3,13 @@ send a Content-Security-Policy that keeps out injected script."""
 
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import caches
 from django.test import Client, TestCase, override_settings
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from aegis.views.auth_views import token_destination
 
@@ -17,47 +19,52 @@ SERVICES = {
 }
 
 
-class _SignedIn:
-    """Stands in for the GateKeeper API's answer to a correct password."""
-    status_code = 200
-
-    @staticmethod
-    def json():
-        return {"access": "ACCESS-TOKEN", "refresh": "REFRESH-TOKEN"}
-
-
-@override_settings(AVAILABLE_SERVICES=SERVICES)
+@override_settings(AVAILABLE_SERVICES=SERVICES, LOGIN_THROTTLE_ATTEMPTS=3, LOGIN_THROTTLE_WINDOW_SECONDS=600)
 class SignInTokenDestinationTests(TestCase):
     def setUp(self):
         caches["security"].clear()
+        get_user_model().objects.create_user("someone", "someone@example.org", "Right-Pass-1234")
 
-    def sign_in(self, next_value):
-        with mock.patch("aegis.views.auth_views.requests.post", return_value=_SignedIn()) as api:
-            response = Client().post("/login/", {"username": "someone", "password": "right", "next": next_value})
-        return response, api
+    def sign_in(self, next_value, password="Right-Pass-1234"):
+        # The page checks the password itself; no request leaves the process (it used to call /api/login/).
+        with mock.patch("requests.post", side_effect=AssertionError("the sign-in page made an HTTP request")):
+            return Client().post("/login/", {"username": "someone", "password": password, "next": next_value})
 
     def test_other_website_gets_no_tokens(self):
         for next_value in ("https://attacker.example/collect", "//attacker.example/collect",
                            "https://fc.example.org.attacker.example/post_auth/", "javascript:alert(1)"):
             with self.subTest(next_value=next_value):
-                response, api = self.sign_in(next_value)
+                response = self.sign_in(next_value)
 
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response["Location"], "/")
-                self.assertNotIn("TOKEN", response["Location"])
-                api.assert_not_called()
+                self.assertNotIn("token", response["Location"])
 
     def test_named_service_gets_its_tokens_at_its_post_auth_page(self):
-        response, _ = self.sign_in("FarmCalendar")
+        response = self.sign_in("FarmCalendar")
 
         self.assertTrue(response["Location"].startswith("https://fc.example.org/post_auth/?"))
-        self.assertIn("access_token=ACCESS-TOKEN", response["Location"])
-        self.assertIn("refresh_token=REFRESH-TOKEN", response["Location"])
+        query = parse_qs(urlparse(response["Location"]).query)
+        self.assertEqual(AccessToken(query["access_token"][0])["username"], "someone")
+        self.assertEqual(RefreshToken(query["refresh_token"][0])["username"], "someone")
 
     def test_configured_post_auth_address_is_accepted_as_written(self):
-        response, _ = self.sign_in("https://irm.example.org/post_auth/")
+        response = self.sign_in("https://irm.example.org/post_auth/")
 
         self.assertTrue(response["Location"].startswith("https://irm.example.org/post_auth/?access_token="))
+
+    def test_a_wrong_password_is_refused_and_counted_once(self):
+        # Two failures under a limit of three: still allowed (counted twice, they would have locked the account).
+        for _ in range(2):
+            response = self.sign_in("FarmCalendar", password="wrong")
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "Invalid credentials")
+        self.assertEqual(self.sign_in("FarmCalendar").status_code, 302)
+
+        caches["security"].clear()
+        for _ in range(3):
+            self.sign_in("FarmCalendar", password="wrong")
+        self.assertContains(self.sign_in("FarmCalendar"), "Too many login attempts")
 
     def test_token_destination(self):
         self.assertEqual(token_destination("FarmCalendar"), "https://fc.example.org/post_auth/")

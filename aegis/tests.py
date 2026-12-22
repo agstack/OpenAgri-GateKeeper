@@ -1132,3 +1132,26 @@ class InstalledServiceCodesTests(TestCase):
         self.assertEqual(installed_service_codes(), {"FC", "PDM"})
         payload = [{"code": "FC"}, {"code": "PDM"}, {"code": "WD"}, {"code": "RP"}]
         self.assertEqual([s["code"] for s in only_installed(payload)], ["FC", "PDM"])
+
+
+@override_settings(
+    GATEKEEPER_ALLOWED_UPSTREAMS=("http://127.0.0.1:8002/",),
+    GATEKEEPER_ALLOW_PRIVATE_UPSTREAMS=True,
+    GATEKEEPER_ALLOW_HTTP_UPSTREAMS=True,
+)
+class DotSegmentTests(TestCase):
+    """"." and ".." would match a {placeholder} and be resolved on the way out, reaching the parent path."""
+
+    def test_a_dot_segment_in_the_path_is_refused_before_matching(self):
+        RegisteredService.objects.create(
+            base_url="http://127.0.0.1:8002/", service_name="farmcalendar", endpoint="api/v1/Farm/{id}/", methods=["GET"],
+        )
+        client = APIClient()
+        client.force_authenticate(get_user_model().objects.create_superuser("root", "root@example.com", "temporary-pass-123"))
+        with patch("aegis.views.api.service_registry_views.requests.request") as upstream, \
+                patch("aegis.views.api.service_registry_views.requests.get") as upstream_get:
+            for path in ("farmcalendar/api/v1/Farm/../", "farmcalendar/api/v1/Farm/./", "farmcalendar/../x/api/v1/Farm/1/"):
+                response = client.get(reverse("new_reverse_proxy", kwargs={"path": path}))
+                self.assertEqual(response.status_code, 400, path)
+        upstream.assert_not_called()
+        upstream_get.assert_not_called()

@@ -436,6 +436,17 @@ class RequestRateTests(TestCase):
                 self.assertEqual(self._refresh(refresh).status_code, 200)
             self.assertEqual(self._login().status_code, 200)
 
+    def test_token_checks_are_not_limited_as_anonymous_requests(self):
+        # Pest and Disease, Irrigation and Reporting check every request's token here, each from one address.
+        access = self._login().json()["access"]
+        with self._rates(anon="2/hour"):
+            for _ in range(5):
+                response = self.client.post(
+                    reverse("validate_token"), {"token": access, "token_type": "access"},
+                    format="json", REMOTE_ADDR="10.0.0.9",
+                )
+                self.assertEqual(response.status_code, 200)
+
     def test_sign_ins_are_limited_per_address(self):
         with self._rates(login="2/minute"):
             self.assertEqual(self._login().status_code, 200)
