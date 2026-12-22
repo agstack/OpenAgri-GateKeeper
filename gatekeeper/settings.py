@@ -124,6 +124,10 @@ GATEKEEPER_INVALID_TOKEN_REFRESH_RATE = os.getenv("GATEKEEPER_INVALID_TOKEN_REFR
 # - Requests per signed-in account, over all services and the proxy. Every person on a shared
 #   account (reviewers, an event) counts towards the same total, so raise it where one is handed out.
 GATEKEEPER_USER_RATE = os.getenv("GATEKEEPER_USER_RATE", "10000/day")
+# Requests of the demo account (GATEKEEPER_DEMO_SIGN_IN_NAMES) per client address instead of per
+# account, because everyone given that account shares one budget otherwise. Empty: counted per
+# account like any other account, which is DRF's own behaviour.
+GATEKEEPER_DEMO_USER_RATE = os.getenv("GATEKEEPER_DEMO_USER_RATE", "")
 GATEKEEPER_ALLOWED_UPSTREAMS = tuple(
     value.strip()
     for value in os.getenv("GK_ALLOWED_UPSTREAMS", "").split(",")
@@ -526,11 +530,12 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_THROTTLE_CLASSES': [
-        'rest_framework.throttling.UserRateThrottle',
+        'aegis.throttles.UserOrDemoRateThrottle',
         'rest_framework.throttling.AnonRateThrottle'
     ],
     'DEFAULT_THROTTLE_RATES': {
         'user': GATEKEEPER_USER_RATE,
+        'demo_user': GATEKEEPER_DEMO_USER_RATE or None,
         'anon': '100/hour',
         'register': GATEKEEPER_REGISTRATION_RATE,
         'login': GATEKEEPER_LOGIN_RATE,

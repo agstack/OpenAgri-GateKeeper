@@ -20,7 +20,7 @@ from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
 from aegis.models import PermissionMaster, RegisteredService, ServiceMaster, Tenant
-from aegis.throttles import get_client_ip
+from aegis.throttles import UserOrDemoRateThrottle, get_client_ip, is_demo_sign_in_name
 from aegis.views.api.service_registry_views import _redact_preview
 from gatekeeper.server_options import waitress_options
 
@@ -472,6 +472,78 @@ class RequestRateTests(TestCase):
             access = self._login().json()["access"]
             self.assertEqual(self._refresh(access).status_code, 401)
             self.assertEqual(self._refresh(access).status_code, 429)
+
+
+@override_settings(GATEKEEPER_DEMO_SIGN_IN_NAMES=("demo", "demo@example.com"), GATEKEEPER_TRUSTED_PROXY_COUNT=1)
+class DemoRequestRateTests(TestCase):
+    """Requests made with the shared demo account are counted per client address, so one busy
+    script cannot use up the allowance of everyone else the account was given to."""
+
+    def setUp(self):
+        cache.clear()
+        self.factory = RequestFactory()
+        self.demo = get_user_model().objects.create_user(
+            username="demo", email="demo@example.com", password="Public-demo-1", is_read_only=True
+        )
+        self.grower = get_user_model().objects.create_user(
+            username="grower", email="grower@example.com", password="Correct-horse-1"
+        )
+
+    def _rates(self, **rates):
+        # DRF reads the rates once, into a dict that every throttle class shares.
+        return patch.dict(SimpleRateThrottle.THROTTLE_RATES, rates)
+
+    def _allowed(self, user, ip):
+        request = self.factory.get("/api/parcels/", HTTP_X_FORWARDED_FOR=ip)
+        request.user = user
+        return UserOrDemoRateThrottle().allow_request(request, None)
+
+    def test_the_demo_account_is_counted_per_address(self):
+        with self._rates(user="100/hour", demo_user="2/hour"):
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertFalse(self._allowed(self.demo, "203.0.113.10"))
+            # Everyone else with the demo account still gets in.
+            self.assertTrue(self._allowed(self.demo, "203.0.113.20"))
+
+    def test_other_accounts_are_still_counted_per_account(self):
+        with self._rates(user="2/hour", demo_user="100/hour"):
+            self.assertTrue(self._allowed(self.grower, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.grower, "203.0.113.20"))
+            self.assertFalse(self._allowed(self.grower, "203.0.113.30"))
+
+    def test_without_the_setting_the_demo_account_is_counted_per_account(self):
+        with self._rates(user="2/hour", demo_user=None):
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.demo, "203.0.113.20"))
+            self.assertFalse(self._allowed(self.demo, "203.0.113.30"))
+
+    def test_a_named_account_that_can_change_data_is_counted_per_account(self):
+        self.demo.is_read_only = False
+        self.demo.save(update_fields=["is_read_only"])
+        with self._rates(user="2/hour", demo_user="100/hour"):
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.demo, "203.0.113.20"))
+            self.assertFalse(self._allowed(self.demo, "203.0.113.30"))
+
+    @override_settings(GATEKEEPER_DEMO_SIGN_IN_NAMES=(), GATEKEEPER_DEMO_ACCOUNT="demo")
+    def test_the_account_of_the_passwordless_endpoint_counts_as_the_demo(self):
+        # FMIS names the account only this way: its password is unusable, so there is nothing to publish.
+        with self._rates(user="100/hour", demo_user="2/hour"):
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.demo, "203.0.113.10"))
+            self.assertFalse(self._allowed(self.demo, "203.0.113.10"))
+            self.assertTrue(self._allowed(self.demo, "203.0.113.20"))
+
+    @override_settings(GATEKEEPER_DEMO_SIGN_IN_NAMES=(), GATEKEEPER_DEMO_ACCOUNT="demo")
+    def test_that_account_is_not_exempt_from_the_sign_in_lockout(self):
+        # The request rate knows the account by GATEKEEPER_DEMO_ACCOUNT; the lockout exemption, which
+        # exists only for a published password, must not widen with it.
+        self.assertFalse(is_demo_sign_in_name("demo"))
+
+    def test_the_default_is_unset(self):
+        self.assertEqual(settings.GATEKEEPER_DEMO_USER_RATE, "")
+        self.assertIsNone(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["demo_user"])
 
 
 class ClientAddressTests(SimpleTestCase):

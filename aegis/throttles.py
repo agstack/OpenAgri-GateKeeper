@@ -43,7 +43,7 @@ import time
 from django.conf import settings
 from django.core.cache import InvalidCacheBackendError, cache as default_cache, caches
 from rest_framework.exceptions import ParseError
-from rest_framework.throttling import SimpleRateThrottle
+from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from rest_framework_simplejwt.tokens import UntypedToken
@@ -109,8 +109,21 @@ def _demo_names():
     }
 
 
-def _account_is_demo(account):
-    """True when `account` is one named in GATEKEEPER_DEMO_SIGN_IN_NAMES, by either of its own names,
+def _demo_account_names():
+    """Every name the demo account may be known by: the one the passwordless demo endpoint hands out
+    (GATEKEEPER_DEMO_ACCOUNT) as well as any whose password is published. The lockout above uses only
+    the published ones, because that exemption exists for a password anyone can read; the request rate
+    below uses both, because a shared account is shared however people were let into it.
+    """
+    names = _demo_names()
+    account = _normalize_identifier(getattr(settings, "GATEKEEPER_DEMO_ACCOUNT", "") or "")
+    if account:
+        names.add(account)
+    return names
+
+
+def _account_is_demo(account, names=None):
+    """True when `account` is one of `names` (GATEKEEPER_DEMO_SIGN_IN_NAMES by default), by either of its own names,
     and may be exempt: it has to be read-only and neither a platform admin, a staff user nor a tenant
     admin. An account that can change something, or see another tenant's data, keeps the full lockout
     however it is named in the setting.
@@ -121,7 +134,7 @@ def _account_is_demo(account):
         _normalize_identifier(getattr(account, "username", "")),
         _normalize_identifier(getattr(account, "email", "")),
     }
-    if not own_names & _demo_names():
+    if not own_names & (_demo_names() if names is None else names):
         return False
     if not getattr(account, "is_read_only", False):
         return False
@@ -294,6 +307,45 @@ class TokenRefreshAccountThrottle(SimpleRateThrottle):
         if user_id is None:
             return None  # Not a genuine token: TokenRefreshInvalidThrottle counts it.
         return self.cache_format % {"scope": self.scope, "ident": user_id}
+
+
+class UserOrDemoRateThrottle(UserRateThrottle):
+    """Requests per account (GATEKEEPER_USER_RATE), except the demo account's: per client address.
+
+    Everyone who presses "Enter as a reviewer" signs in as the same account, so counting that
+    account's requests per account puts all of them in one budget: a single busy script would use
+    up the allowance of every reviewer it was given to, the same problem the lockout has above.
+    Where GATEKEEPER_DEMO_USER_RATE is set, the demo account's requests are counted per address
+    with that rate instead. The account is the one named in GATEKEEPER_DEMO_ACCOUNT or in
+    GATEKEEPER_DEMO_SIGN_IN_NAMES, and it still has to be read-only and no kind of administrator.
+    Unset, this behaves exactly like DRF's UserRateThrottle.
+    """
+
+    demo_scope = "demo_user"
+
+    def _is_demo(self, request):
+        rate = self.THROTTLE_RATES.get(self.demo_scope)
+        user = getattr(request, "user", None)
+        return bool(
+            rate
+            and user is not None
+            and getattr(user, "is_authenticated", False)
+            and _account_is_demo(user, _demo_account_names())
+        )
+
+    def allow_request(self, request, view):
+        """The demo account counts under its own scope and rate; everyone else is untouched."""
+        if self._is_demo(request):
+            self.scope = self.demo_scope
+            self.rate = self.THROTTLE_RATES[self.demo_scope]
+            self.num_requests, self.duration = self.parse_rate(self.rate)
+        return super().allow_request(request, view)
+
+    def get_cache_key(self, request, view):
+        """Keyed on the client address for the demo account, on the account id for anyone else."""
+        if self.scope == self.demo_scope:
+            return self.cache_format % {"scope": self.scope, "ident": get_client_ip(request)}
+        return super().get_cache_key(request, view)
 
 
 class TokenRefreshInvalidThrottle(SimpleRateThrottle):
