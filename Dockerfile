@@ -15,17 +15,7 @@ WORKDIR /var/www
 # Update and upgrade the package manager
 RUN apt-get update && \
     apt-get install -y \
-    sudo \
-    vim \
-    nano \
     curl \
-    wget \
-    unzip \
-    git \
-    iputils-ping \
-    net-tools \
-    libpq-dev \
-    dnsutils \
     build-essential \
     default-mysql-client \
     && apt-get clean && \
@@ -43,8 +33,6 @@ RUN pip install -r requirements.txt
 
 # Copy the current directory contents into the container at /var/www
 COPY . /var/www
-
-EXPOSE 9000
 
 COPY entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh
