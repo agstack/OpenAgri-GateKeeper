@@ -471,18 +471,15 @@ class FarmCalendarCatalogAPIView(APIView):
     def get(self, request):
         """Lists the active cached farms and parcels.
 
-        An account with a tenant sees only that tenant's, unless it is a platform admin.
+        A platform admin sees them all; any other account sees its own tenant's, and none without a tenant.
         """
-        tenant_filter = {}
-        if not getattr(request.user, "is_superuser", False) and getattr(request.user, "tenant_id", None):
-            tenant_filter["tenant_id"] = request.user.tenant_id
+        scope = FarmCalendarResourceCache.objects.filter(status=1)
+        if not getattr(request.user, "is_superuser", False):
+            tenant_id = getattr(request.user, "tenant_id", None)
+            scope = scope.filter(tenant_id=tenant_id) if tenant_id else scope.none()
 
-        farms_qs = FarmCalendarResourceCache.objects.filter(
-            status=1, resource_type="farm", **tenant_filter
-        ).order_by("name", "resource_id")
-        parcels_qs = FarmCalendarResourceCache.objects.filter(
-            status=1, resource_type="parcel", **tenant_filter
-        ).order_by("name", "resource_id")
+        farms_qs = scope.filter(resource_type="farm").order_by("name", "resource_id")
+        parcels_qs = scope.filter(resource_type="parcel").order_by("name", "resource_id")
 
         farms = [{
             "id": str(row.resource_id),

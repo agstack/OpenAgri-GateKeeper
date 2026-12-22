@@ -41,6 +41,7 @@ import hashlib
 import time
 
 from django.conf import settings
+from django.db.models import F
 from django.core.cache import InvalidCacheBackendError, cache as default_cache, caches
 from rest_framework.exceptions import ParseError
 from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
@@ -49,6 +50,7 @@ from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from rest_framework_simplejwt.tokens import UntypedToken
 
 from aegis.auth_backends import find_sign_in_account, sign_in_accounts
+from aegis.models import SignInFailure
 
 
 def _cache():
@@ -198,21 +200,36 @@ def _account_keys(request, identifier, account=_LOOK_UP):
 
 
 def _read(key):
-    payload = _cache().get(key)
-    if not isinstance(payload, dict):
+    """(count, when the window ends) for a key; (0, None) without failures in the current window."""
+    row = SignInFailure.objects.filter(key=key).values_list("count", "until").first()
+    if row is None or row[1] <= time.time():
         return 0, None
-    return int(payload.get("count", 0)), payload.get("expires")
+    return row[0], row[1]
 
 
 def _bump(key):
-    """Counts one failure. The window starts at the first failure and is not extended by later ones."""
-    count, expires = _read(key)
+    """Counts one failure. The window starts at the first failure and is not extended by later ones.
+
+    One UPDATE the database carries out on its own, so sixteen threads counting the same name at once
+    cannot lose each other's failures (a read, add one, write back could). An ended window is started
+    again by the same failure.
+    """
     now = time.time()
-    if not expires or expires <= now:
-        count, expires = 0, now + _window_seconds()
-    count += 1
-    _cache().set(key, {"count": count, "expires": expires}, timeout=max(1, int(expires - now)))
-    return count
+    window_until = now + _window_seconds()
+    row, created = SignInFailure.objects.get_or_create(key=key, defaults={"count": 1, "until": window_until})
+    if created:
+        _forget_old_counts(now)
+        return 1
+    rows = SignInFailure.objects.filter(pk=row.pk)
+    if not rows.filter(until__gt=now).update(count=F("count") + 1):
+        rows.update(count=1, until=window_until)
+    return rows.values_list("count", flat=True).first() or 1
+
+
+def _forget_old_counts(now):
+    """Drops the rows whose window ended more than a day ago, at most once a day (a new row is the occasion)."""
+    if default_cache.add("gk:login_throttle:cleaned", 1, timeout=24 * 3600):
+        SignInFailure.objects.filter(until__lt=now - 24 * 3600).delete()
 
 
 def _retry_after_seconds(key):
@@ -260,11 +277,9 @@ def clear_login_failures(request, identifier=""):
     The per-address count stays, so signing in to one's own account cannot be used to reset a password-spraying count.
     """
     keys = _keys(request, identifier)
-    for kind in ("pair", "identifier"):
-        if kind in keys:
-            _cache().delete(keys[kind])
-    for key in _account_keys(request, identifier).values():
-        _cache().delete(key)
+    forgotten = [keys[kind] for kind in ("pair", "identifier") if kind in keys]
+    forgotten += list(_account_keys(request, identifier).values())
+    SignInFailure.objects.filter(key__in=forgotten).delete()
 
 
 # Request rates ---------------------------------------------------------------------------------

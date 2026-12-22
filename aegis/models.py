@@ -544,3 +544,24 @@ class InstallationSettings(models.Model):
 
     def __str__(self):
         return "Installation settings"
+
+
+class SignInFailure(models.Model):
+    """One count of failed sign-ins per key (a name, an address, a pair, an account), for the lockout.
+
+    Kept in a table of its own so that a failure is counted with one UPDATE the database carries out
+    on its own: sixteen threads counting the same name at once cannot lose each other's failures,
+    and the counts survive a restart. `until` is when the window ends (seconds since the epoch).
+    """
+    key = models.CharField(max_length=96, unique=True)
+    count = models.PositiveIntegerField(default=0)
+    until = models.FloatField()
+
+    class Meta:
+        db_table = "aegis_sign_in_failure"
+        verbose_name = "sign-in failure count"
+        verbose_name_plural = "sign-in failure counts"
+
+    def __str__(self):
+        return f"{self.key}: {self.count}"
+

@@ -4,6 +4,8 @@
 from typing import cast, TYPE_CHECKING
 
 from django.contrib.auth.models import update_last_login
+from django.core.cache import cache
+from django.utils import timezone
 
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
@@ -12,7 +14,6 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from aegis.auth_backends import check_sign_in, find_sign_in_account, sign_in_accounts
-from aegis.services.entitlement_service import resolve_service_entitlements_for_user
 from aegis.throttles import account_sign_in_paused
 
 if TYPE_CHECKING:
@@ -41,7 +42,12 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     @classmethod
     def get_token(cls, user):
-        """The refresh token, with the username, names, uuid and the user's service access added."""
+        """The refresh token, with the username, names and uuid added.
+
+        Not the user's service entitlements: nothing reads them from the token (the dashboard asks
+        /api/me/, the proxy resolves them per request), and they grow with every farm and parcel until
+        the Authorization header is too large for the servers to accept.
+        """
         user = cast("DefaultAuthUserExtend", user)
 
         token = super().get_token(user)
@@ -49,7 +55,6 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token["first_name"] = user.first_name
         token["last_name"] = user.last_name
         token["uuid"] = str(getattr(user, "uuid", ""))
-        token["service_access"] = resolve_service_entitlements_for_user(user)
         return token
 
     def validate(self, attrs):
@@ -87,6 +92,7 @@ def issue_token_pair(user, refresh_lifetime=None):
     long as an ordinary one, e.g. a demo sign-in. The outstanding-token record is moved with it, so
     `flushexpiredtokens` still clears it at the right time.
     """
+    flush_expired_tokens_once_a_day()
     # Note: get_token actually returns a RefreshToken; we cast to satisfy PyCharm.
     refresh = cast(RefreshToken, CustomTokenObtainPairSerializer.get_token(user))
     if refresh_lifetime is not None:
@@ -104,6 +110,24 @@ def issue_token_pair(user, refresh_lifetime=None):
         "access": str(access),
         "refresh": str(refresh),
     }
+
+
+EXPIRED_TOKENS_FLUSHED_KEY = "aegis:expired_tokens_flushed"
+
+
+def flush_expired_tokens_once_a_day():
+    """Deletes the records of refresh tokens that have expired, with their sign-out entries, at most once a day.
+
+    SimpleJWT keeps a row per refresh token issued and its `flushexpiredtokens` command is never run here,
+    so the two tables only grew. Called from the sign-in, which is the moment the rows are written.
+    """
+    if not cache.add(EXPIRED_TOKENS_FLUSHED_KEY, 1, timeout=24 * 3600):
+        return
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+    except ImportError:  # pragma: no cover - the app is installed in every supported setup
+        return
+    OutstandingToken.objects.filter(expires_at__lte=timezone.now()).delete()
 
 
 def _move_outstanding_token(jti, expires_at_epoch):

@@ -76,4 +76,5 @@ class EmailOrUsernameModelBackend(ModelBackend):
         identifier = username if username is not None else kwargs.get(UserModel.USERNAME_FIELD)
         if identifier is None or password is None:
             return None
-        return check_sign_in(find_sign_in_account(identifier), password)
+        # The same accounts as the API sign-in: an account set to Inactive or Deleted is refused here too.
+        return check_sign_in(find_sign_in_account(identifier, sign_in_accounts()), password)
