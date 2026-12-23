@@ -127,6 +127,7 @@ Database and runtime:
 - `DJANGO_SECRET_KEY` — required; GK does not start without it
 - `DJANGO_DEBUG` (default `false`)
 - `DJANGO_STATIC_ROOT` (default `assets/` in the project folder)
+- `DJANGO_MEDIA_ROOT` — where uploaded files are kept (default `media/` in the project folder)
 - `EXTRA_ALLOWED_HOSTS` — comma-separated host names GK answers to besides `localhost`, `127.0.0.1` and `[::1]`. Entries written as a base domain (`.example.com` or `example.com`) also make `https://` origins of that domain and its subdomains trusted for CSRF and allowed for CORS on `/api/`
 
 At every start `initial_setup` also makes sure the five services (FC, PDM, WD, IRM, RP), their four actions and the roles viewer, moderator and admin exist; platform admins' rights are derived from them.
@@ -171,7 +172,7 @@ Sign-in lockout and client address:
 
 A username and the email of the same account share one budget: failures are also counted per account, with the same two limits as a username. When the account's budget is used up under its other name, the attempt is refused like a wrong password (the password is not checked) rather than with a `429`, so the lockout never shows that two names belong to one account, or that it exists.
 
-Lockout counts are kept in the `security` cache, a database table (`gatekeeper_security_cache`) created by `initial_setup` via `createcachetable`, so they are shared by all GK processes and survive restarts.
+Lockout counts are kept in a table of their own (`aegis_sign_in_failure`), each changed by one database update, so parallel failures are all counted, every GK process sees the same counts, and they survive restarts.
 
 Requests and registration:
 
@@ -216,8 +217,9 @@ is retained if FarmCalendar is temporarily unavailable.
 
 FarmCalendar / proxy integration:
 
-- `FARM_CALENDAR_API`
-- `FARM_CALENDAR_POST_AUTH`
+- `FARM_CALENDAR_API` — Farm Calendar's API, used by the catalog sync and farm provisioning (default `http://127.0.0.1:8002/api/`)
+- `FARM_CALENDAR_POST_AUTH` — where Farm Calendar's pages take a signed-in person after the GateKeeper sign-in (default `http://127.0.0.1:8002/post_auth/`)
+- `IRM_API`, `IRM_POST_AUTH` — the same two addresses for the Irrigation service's own pages, where it runs with them (defaults `http://127.0.0.1:5173/api/` and `http://127.0.0.1:5173/post_auth/`)
 - `INTERNAL_GK_URL`
 
 FC catalog sync credentials:
