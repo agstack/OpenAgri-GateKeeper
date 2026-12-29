@@ -15,7 +15,7 @@ idna==3.22
 mysqlclient==2.3.2
 pycparser==3.12
 PyJWT==2.15.1
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 requests==2.34.2
 requests-mock==1.12.1
 setuptools==84.2.1
